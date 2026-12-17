@@ -16,6 +16,7 @@ import httpx
 
 from committee import __version__, desktop
 from committee.config import Settings
+from committee.plugin_catalog import PLUGIN_VERSION
 from scripts.release import ROOT
 
 NAME = f"AgentCommittee-{__version__}"
@@ -100,7 +101,7 @@ def check(archive, scratch):
         plugin = user / ".gemini/config/plugins/committee"
         assert (plugin / "plugin.json").exists()
         assert (
-            user / ".codex/plugins/cache/committee-local/agent-committee" / __version__ / ".mcp.json"
+            user / ".codex/plugins/cache/committee-local/agent-committee" / PLUGIN_VERSION / ".mcp.json"
         ).exists()
         try:
             event_id = str(uuid4())
@@ -177,6 +178,16 @@ def check(archive, scratch):
                     .json()
                 )
                 assert reply["result"]["structuredContent"] == {"url": options.origin + "/#monitor"}
+                listing = (
+                    client.post(
+                        "/mcp",
+                        headers={"Accept": "application/json, text/event-stream"},
+                        json={"jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": {}},
+                    )
+                    .raise_for_status()
+                    .json()
+                )
+                assert "check_wake" in {tool["name"] for tool in listing["result"]["tools"]}
                 client.headers.update(
                     {
                         "Authorization": "Bearer " + (data / "leader.key").read_text().strip(),
@@ -203,6 +214,26 @@ def check(archive, scratch):
                     and len(state["deliveries"]) == 2
                 )
                 assert state["messages"][0]["body"] == "打包后验证"
+                if cli and not iteration:
+                    # No mail is sent after binding. Test only an empty, temporary local profile.
+                    target = str(uuid4())
+                    person = state["members"][0]
+                    post(
+                        "link_native",
+                        conversation_id=target,
+                        auto=True,
+                        **{k: person[k] for k in ("agent_id", "generation", "binding_id", "epoch")},
+                    )
+                    for _ in range(60):
+                        check = client.get("/api/state").raise_for_status().json()
+                        if check["members"][0]["native"]["route"] != "checking":
+                            break
+                        time.sleep(0.2)
+                    assert check["members"][0]["native"]["route"] == "not_local"
+                    assert not check["wake_channels"]["codex"] and target not in str(check)
+                    assert check["deliveries"] == state["deliveries"]
+                    post("unbind", agent_id="codex")
+                    print("Verified packaged Codex metadata check without dispatch")
                 assert post("stop", service_id=state["service_id"])["stopping"]
             assert server.wait(timeout=15) == 0
         finally:

@@ -4,11 +4,13 @@ import json
 import subprocess
 from pathlib import Path
 
-from . import __version__, desktop
+from . import desktop
 from .errors import Rejected, require
 
 NAME = "committee-local"
 PLUGIN = "agent-committee@" + NAME
+# A service-only patch must not invalidate the user's installed desktop plugin.
+PLUGIN_VERSION = "0.2.0"
 
 
 class Catalog:
@@ -51,7 +53,7 @@ class Catalog:
             len(items) == 1
             and items[0]["pluginId"] == PLUGIN
             and Path(items[0]["source"]["path"]).resolve() == self.root / "codex"
-            and items[0]["version"] == __version__,
+            and items[0]["version"] == PLUGIN_VERSION,
             "catalog",
             "已登记的插件版本或来源有变化，请先核对。",
         )
