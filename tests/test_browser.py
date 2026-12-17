@@ -4,9 +4,11 @@ import json
 import os
 import re
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
+from committee import wake
 from committee.demo import build
 from committee.simulation import lead, request
 from tests.support import Mock, serve
@@ -54,6 +56,54 @@ def login(browser, team, leader):
     page.locator("#workspace").wait_for()
     assert page.locator("#key").input_value() == ""
     return page, errors
+
+
+def test_codex_binding_and_live_reachability_are_separate(browser, tmp_path):
+    from tests.test_native import link
+
+    routes = {}
+    driver = SimpleNamespace(
+        channels=lambda: {"codex": True, "routes": dict(routes)},
+        tick=lambda: None,
+        close=lambda: None,
+    )
+    with serve(tmp_path / "offline.db", driver=driver) as (team, leader):
+        identity = link(team, "codex")
+        member = team.state()["members"][0]
+        binding = member["binding_id"]
+        check = dict(epoch=member["epoch"], linked_at=member["native"]["linked_at"])
+        mid = lead(team, "send", to="codex", body="isolated example")["message_id"]
+        page, errors = login(browser, team, leader)
+        page.locator("#members").get_by_text("已绑定 · 检查中").wait_for()
+        routes[binding] = dict(check, status="not_local")
+        page.locator("#members").get_by_text("本机队列找不到", exact=False).wait_for()
+        page.locator("#manual [data-act=prompt][data-id=codex]").wait_for()
+        page.get_by_role("button", name="连接诊断").click()
+        dialog = page.locator("#dialog")
+        assert "本机找不到目标聊天" in dialog.inner_text()
+        assert "空闲唤醒 已启用" not in dialog.inner_text()
+        page.keyboard.press("Escape")
+        assert identity.target not in page.content()
+        # Recreate an earlier attempt from the version without preflight.
+        wake.finish(team, wake.reserve(team, "codex"), False)
+        page.locator("#members").get_by_text("已绑定 · 投递待核实").wait_for()
+        assert not page.locator("#manual").is_visible()
+        page.locator("#toolbar [data-act=issues]").click()
+        dialog.locator("[data-act=receipt]").click()
+        assert "当时记录 · 通知结果未知" in dialog.inner_text()
+        assert "当前检查 · Codex 本机队列找不到" in dialog.inner_text()
+        page.keyboard.press("Escape")
+        page.locator("[data-act=monitor]").click()
+        detail = page.locator("#historyDetail")
+        detail.get_by_text("当前检查", exact=False).wait_for()
+        assert "Codex · 待核实" in detail.inner_text()
+        routes[binding] = dict(check, status="local")
+        detail.get_by_text("当前检查", exact=False).wait_for(state="hidden")
+        assert "当时记录 · 通知结果未知" in detail.inner_text()
+        item = team.state()["deliveries"][0]
+        assert item["message_id"] == mid and item["state"] == "uncertain"
+        assert not errors
+        page.close()
 
 
 def screenshot(page, name):

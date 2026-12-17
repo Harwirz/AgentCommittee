@@ -53,10 +53,27 @@ function relative(now,ts) {
   if (seconds<3600) return Math.floor(seconds/60)+' 分钟前';
   return date(ts);
 }
+// The executable, the selected chat and the receipt are independent checks.
+export function wakeInfo(m) {
+  const n=m?.native;
+  if (!n?.auto) return {title:'未开启',note:''};
+  switch(n.route) {
+    case 'local': return {title:'本机已定位原聊天',ready:true};
+    case 'ready': return {title:'通知组件在线',ready:true};
+    case 'checking': return {title:'正在核对原聊天',checking:true};
+    case 'not_local': return {title:'本机找不到目标聊天',note:'Codex 本机队列找不到这段聊天，无法自动通知。新消息可在原聊天主动领取。'};
+    case 'address': return {title:'地址不可用',note:'无法核实聊天地址，请检查连线。'};
+    case 'offline': return {title:'通知组件离线',note:m.adapter==='codex'?'请打开 Codex 桌面端。':'请启用 Antigravity 的通知组件。'};
+    case 'check_failed': return {title:'未能核实原聊天',note:'本机检查失败，未发通知。新消息可在原聊天主动领取。'};
+    default: return {title:'目标未核实',note:'当前服务未提供目标检查结果。'};
+  }
+}
 export function bindingState(m,now) {
   if (m.native) {
     if (m.native.status==='limit') return '已达到唤醒上限';
     if (m.native.status==='address') return '请重新核对会话';
+    if (m.counts.uncertain) return '已绑定 · 投递待核实';
+    if (m.native.auto && !wakeInfo(m).ready) return wakeInfo(m).checking?'已绑定 · 检查中':'已绑定 · 通知不可用';
     if (!m.native.verified_at) return '已登记 · 待首次收发';
     return m.native.auto?'已连线 · 自动通知':'已连线 · 主动收件';
   }
@@ -78,8 +95,8 @@ export function renderBar(s) {
 
 function memberCard(m,s) {
   const id=m.agent_id, held=m.control!=='team', canRead=!!m.native?.verified_at || m.binding_id&&m.ticket_until>s.now;
-  const online=s.wake_channels?.[m.adapter];
-  const inactive=m.native?.auto&&!online;
+  const wake=wakeInfo(m);
+  const warn=m.native && (m.counts.uncertain || wake.note);
   const direct=m.native, canLink=m.capabilities.native_link;
   const pending=!held && !m.capabilities.simulation && !m.counts.queued ? pendingWork(s,id) : [];
   const timing=m.timing || (s.paused?'paused':m.busy?'next_turn':'manual');
@@ -93,15 +110,15 @@ function memberCard(m,s) {
     </div>
     <div class="model">${m.target_model?'目标 '+esc(m.target_model)+' · ':''}实际模型 <span>${esc(m.actual_model)}</span></div>
     <div class="availability">
-      <span class="light ${held?'amber':canRead?'':'gray'}"></span>
-      <span>${held?'已接管':inactive?'已登记 · 通知离线':bindingState(m,s.now)}</span><small data-seen="${m.last_seen||''}" title="${date(m.last_seen)}">${relative(s.now,m.last_seen)}</small>
+      <span class="light ${held||warn?'amber':canRead?'':'gray'}"></span>
+      <span>${held?'已接管':bindingState(m,s.now)}</span><small data-seen="${m.last_seen||''}" title="${date(m.last_seen)}">${relative(s.now,m.last_seen)}</small>
     </div>
     ${held?`<p class="warning">已停止新派发，原有工作需另行核实。${m.resume_requested?'已申请恢复。':''}</p>`:''}
-    ${!held&&inactive?`<p class="note">${m.adapter==='codex'?'请打开 Codex 桌面端。':'请启用 Antigravity 的通知组件。'}仍可主动收件。</p>`:''}
-    ${!held&&direct&&m.counts.uncertain?'<p class="warning">已停止自动重投。请先核实上次收件。</p>':''}
-    ${!held&&direct&&m.counts.delivering?'<p class="note">已通知，等原聊天确认收件。</p>':''}
+    ${!held&&wake.note?`<p class="warning">${esc(wake.note)}</p>`:''}
+    ${!held&&direct&&m.counts.uncertain?'<p class="warning">上次投递待核实，后续通知暂停。不会自动重发。</p>':''}
+    ${!held&&direct&&m.counts.delivering?'<p class="note">正在投递，等原聊天确认收件。</p>':''}
     ${m.entry_pending?`<p class="note">${m.review_entry?'已生成复核指令，等待原聊天提交结论':'已生成指令，原聊天尚未同步'}。${time(m.ticket_until)} 前有效。若正在处理，请勿重复生成。</p>`:
-       !held && m.counts.queued && dispatch[timing]?`<p class="note">${dispatch[timing]}</p>`:''}
+       !held && !warn && !wake.checking && m.counts.queued && dispatch[timing]?`<p class="note">${dispatch[timing]}</p>`:''}
     ${pending.length ? button('task',`${pending.length} 项待办 · ${status[pending[0].state]}`,'list',pending[0].id,'linkRow workPending'):''}
     <div class="memberButtons">
       ${button(held?'resume':'hold',held?'恢复':'接管',held?'play':'pause',id,'small')}
@@ -123,7 +140,7 @@ export function renderSide(s,selected) {
   $('proposals').hidden=!proposals.length;
   $('proposals').innerHTML=proposals.map(p=>`<article class="invitation">
     <strong>确认原聊天</strong>
-    <p>核对会话 ID 尾号后再连线。</p>
+    <p>核对会话 ID 尾号后再连线。确认后会单独检查自动通知能力。</p>
     ${p.targets.map(t=>`<div class="titleLine"><span>${pretty(t.agent_id)}</span><code>…${esc(t.suffix)}</code></div>`).join('')}
     <div class="row">${button('approveLink','确认连线','link',p.id,'primary small')}${button('declineLink','忽略','',p.id,'small')}</div>
     </article>`).join('');
@@ -177,9 +194,10 @@ export function renderFeed(s,selected,filter,scroll=false) {
   const family=taskFamily(s.tasks,selected);
   const finished=new Set(s.tasks.filter(done).map(t=>t.id));
   const queued=new Set(s.messages.filter(m=>(!selected||family.has(m.task_id))&&!finished.has(m.task_id)).map(m=>m.id));
-  const recipients=new Set(s.deliveries.filter(d=>d.state==='queued'&&queued.has(d.message_id)).map(d=>d.recipient));
+  const cutoff=new Map(s.members.map(m=>[m.agent_id,m.native?.after_position??0]));
+  const recipients=new Set(s.deliveries.filter(d=>d.state==='queued'&&queued.has(d.message_id)&&d.position>cutoff.get(d.recipient)).map(d=>d.recipient));
   const manual=s.members.filter(m=>recipients.has(m.agent_id) && !m.capabilities.simulation &&
-    !(m.native?.auto && s.wake_channels?.[m.adapter]) &&
+    !wakeInfo(m).ready && !wakeInfo(m).checking && !m.counts.uncertain &&
     !m.entry_pending && !m.busy && m.control==='team');
   const hint=$('manual');
   hint.hidden=!manual.length||!!s.paused;

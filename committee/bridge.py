@@ -15,7 +15,7 @@ import httpx
 from cryptography.exceptions import InvalidTag
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
-from . import desktop, wake
+from . import codex_route, desktop, wake
 from .errors import Rejected, require
 from .store import digest, encode
 
@@ -78,6 +78,7 @@ class Driver:
         self.path = directory / "notify.dpapi"
         self.ctx = context(team.settings)
         self.program = desktop.codex_program()
+        self.checks = {}
         self.next_lookup = time.monotonic() + 15
         self.secret = None
         self.recent = {}
@@ -88,7 +89,10 @@ class Driver:
     def tick(self):
         if time.monotonic() >= self.next_lookup:
             self.next_lookup = time.monotonic() + 15
-            self.program = desktop.codex_program()
+            program = desktop.codex_program()
+            if self.program != program:
+                self.checks = {}
+            self.program = program
         with self.team.store.transaction(write=False) as db:
             enabled = {
                 row[0]
@@ -103,11 +107,15 @@ class Driver:
         elif self.secret:
             self.close()
         if "codex" in enabled and self.program:
-            wake.queue_codex(self.team, self.program)
+            self.checks = codex_route.refresh(self.team, self.program, self.checks)
+            wake.queue_codex(self.team, self.program, self.checks)
+        else:
+            self.checks = {}
 
     def channels(self):
         return {
             "codex": bool(self.program),
+            "routes": {key: check.public() for key, check in self.checks.items()},
             "antigravity": bool(self.heartbeat and self.team.clock() - self.heartbeat < 15),
         }
 

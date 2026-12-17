@@ -1,4 +1,4 @@
-import {$,esc,pretty,label,button,mini,roster,opt,done,date,issueList,jobs,bindingState,pendingWork,workLabel,taskFamily} from './views.js';
+import {$,esc,pretty,label,button,mini,roster,opt,done,date,issueList,jobs,bindingState,wakeInfo,pendingWork,workLabel,taskFamily} from './views.js';
 
 function input(text,name,value='',size=300) {
   return `<label>${text}<input name="${name}" maxlength="${size}" value="${esc(value)}" required></label>`;
@@ -89,6 +89,7 @@ export function publishForm(s,t,send) {
 
 function memberData(m,s) {
   const c=m.capabilities;
+  const wake=wakeInfo(m);
   const mode=pass=>pass?'已实测通过':'未验证';
   const test=m.probe;
   const matched=test?.sent && test.acked && test.replied;
@@ -98,11 +99,13 @@ function memberData(m,s) {
   return `<article class="record"><div class="titleLine"><h3>${pretty(m.agent_id)} · ${esc(c.label)}</h3>
     <span class="badge">${bindingState(m,s.now)}</span></div>
         <p>${m.target_model?'目标模型 '+esc(m.target_model)+' · ':''}实际模型${esc(m.actual_model)}<br>推理强度 ${esc(m.effort)} · ${esc(m.role)}</p>
-    <p>${c.simulation?'模拟收发':m.native?'原聊天收发':'本代手动收发'} ${mode(m.native?m.native.verified_at:c.verified_receipt||matched)} · 空闲唤醒 ${m.native?.auto?(s.wake_channels?.[m.adapter]?'已启用':'通知组件离线'):'未启用'}<br>
+    <p>${m.native?'原聊天身份 '+(m.native.verified_at?'已核实':'待首次调用核实'):(c.simulation?'模拟收发 ':'本代手动收发 ')+mode(c.verified_receipt||matched)} · 自动通知 ${esc(wake.title)}<br>
     忙时追加 ${c.steer?'已启用':'未启用'} · 原生干预和实时可见性请在原窗口核实</p>
+    ${wake.note?`<p class="warning">${esc(wake.note)}</p>`:''}
+    ${m.native&&m.counts.uncertain?'<p class="warning">有投递待核实，已暂停后续自动通知。请在未决事项中查看。</p>':''}
     ${c.number_wake?'<p class="note">自动唤醒需要启用官方 Sidecar。只发送编号，收件后单独确认。</p>':''}
     <p>绑定 ${esc(m.binding_id||'无')} · 第 ${m.generation} 代<br>最近活动 ${date(m.last_seen)}
-    ${m.native?'<br>最近核实原聊天 '+date(m.native.verified_at)+'<br>最近通知 '+date(m.native.last_wake):m.binding_id&&m.ticket_until>s.now?'<br>凭证有效期至 '+date(m.ticket_until):''}</p>
+    ${m.native?'<br>最近核实原聊天 '+date(m.native.verified_at)+'<br>最近尝试通知 '+date(m.native.last_wake):m.binding_id&&m.ticket_until>s.now?'<br>凭证有效期至 '+date(m.ticket_until):''}</p>
     <p>${m.control==='team'?'团队协作':'已接管 · '+date(m.held_at)} · 控制代次 ${m.epoch}</p>
     ${checks}
     <div class="row wrap">
@@ -244,7 +247,12 @@ export function resolveItem(s,action,id,send) {
   }
   const [mid,agent]=id.split('|');
   const msg=s.messages.find(m=>m.id===mid);
-  return panel('核实在途消息',`<p>${pretty(agent)} · ${esc(msg.body)}</p><p class="warning">原窗口可能已经执行。请先核对实际情况，避免重复操作。</p>
+  const delivery=s.deliveries.find(d=>d.recipient===agent&&d.message_id===mid);
+  const wake=wakeInfo(s.members.find(m=>m.agent_id===agent));
+  return panel('核实在途消息',`<p>${pretty(agent)} · ${esc(msg.body)}</p>
+    ${delivery?.note?`<p>当时记录 · ${esc(delivery.note)}</p>`:''}
+    ${wake.note?`<p>当前检查 · ${esc(wake.note)}</p>`:''}
+    <p class="warning">原窗口可能已经执行。请先核对实际情况，避免重复操作。</p>
     ${select('核实后的处理方式','choice',opt('discard','停止投递，保留记录')+opt('requeue','确认未执行，重新入队'))}`,
     '确认处理',data=>send('resolve_delivery',{message_id:mid,agent_id:agent,...data}));
 }

@@ -168,6 +168,7 @@ def public(db, row):
         "auto": bool(link["auto"]),
         "verified_at": link["verified_at"],
         "linked_at": link["linked_at"],
+        "after_position": link["after_position"],
         "last_wake": link["last_wake"],
         "status": link["status"],
         "sync_needed": link["synced_epoch"] != row["epoch"],

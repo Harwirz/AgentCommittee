@@ -1,4 +1,4 @@
-import {$,esc,pretty,label,opt,button,date,taskFamily,status,receipts,verdicts,jobs} from './views.js';
+import {$,esc,pretty,label,opt,button,date,taskFamily,status,receipts,verdicts,jobs,wakeInfo} from './views.js';
 
 const kinds={message:'消息',reply:'回复',decision:'决定',finding:'发现',disagreement:'分歧',
   task:'派工',revision:'更新分工',response:'任务回应',result:'提交成果',review:'复核',cancel:'取消',close:'关闭'};
@@ -236,7 +236,12 @@ function detail(r) {
       const current=members.map(id=>{
         const event=changes.filter(h=>h.member===id).at(-1);
         const caption=event?receipts[event.state]:e.legacy?'没有更早的回执':'已入队';
-        return `<span>${pretty(id)} · ${esc(caption)}</span>`;
+        const pending=event?.state==='uncertain';
+        const info=isLive()&&(pending||!event||event.state==='queued') ?
+          wakeInfo(state.members.find(member=>member.agent_id===id)).note : '';
+        return `<span>${pretty(id)} · ${esc(caption)}</span>`+
+          (pending&&event.note?`<p>当时记录 · ${esc(event.note)}</p>`:'')+
+          (info?`<p class="warning">当前检查 · ${esc(info)}</p>`:'');
       }).join('');
       out.push(`<section class="eventDelivery"><h3>${isLive()?'最新收件状态':'截至所选时刻'}</h3>${current}
         ${changes.map(h=>jumpButton(h.n,clock.format(h.at*1000)+' '+label(h.member)+' · '+receipts[h.state])).join('')}
@@ -350,7 +355,11 @@ export function showTimeline(s,force=false) {
   if(state?.id!==s.id) {pinned=null;reset();}
   const same=state?.timeline?.at(-1)?.n===s.timeline.at(-1)?.n && state?.service_id===s.service_id;
   state=s;
-  if(same && !force && data && $('lanes').clientHeight)return;
+  if(same && !force && data && $('lanes').clientHeight) {
+    // A live route may change without appending a historical receipt.
+    if (isLive()) update(false);
+    return;
+  }
   data=project(s);
   for (const key of ['historyFrom','historyTo']) {
     const input=$(key);

@@ -88,6 +88,40 @@ class LocalOnly:
         await self.app(scope, receive, respond)
 
 
+def overview(team, channels):
+    """Join a transient capability check to the current link, never to a previous one."""
+    state = team.state()
+    checks = channels.get("routes", {})
+    for member in state["members"]:
+        link = member["native"]
+        if not link or not link["auto"]:
+            continue
+        adapter = member["adapter"]
+        if not channels.get(adapter):
+            route = "offline"
+        elif adapter == "codex":
+            check = checks.get(member["binding_id"])
+            route = "checking"
+            if check and check["linked_at"] == link["linked_at"] and check["epoch"] == member["epoch"]:
+                route = check["status"]
+        else:
+            route = "ready"
+        link["route"] = route
+        if member["timing"] == "wake" and (
+            route not in ("local", "ready") or member["counts"].get("uncertain")
+        ):
+            member["timing"] = "manual"
+    public = {k: v for k, v in channels.items() if k != "routes"}
+    # Older consoles use this flag alone. Do not advertise a working channel
+    # merely because the executable exists.
+    if "codex" in public:
+        public["codex"] = any(
+            m["adapter"] == "codex" and (m["native"] or {}).get("route") == "local"
+            for m in state["members"]
+        )
+    return {**state, "wake_channels": public}
+
+
 def make_app(team: Team, admin: str, *, stopping=lambda: False, request_stop=None, driver=None):
     manager = transport(team)
     access = BrowserAccess(team, admin)
@@ -174,7 +208,7 @@ def make_app(team: Team, admin: str, *, stopping=lambda: False, request_stop=Non
 
     @api.get("/api/state")
     def state():
-        return {**team.state(), "wake_channels": channels()}
+        return overview(team, channels())
 
     @api.post("/bridge/next")
     async def bridge_poll(request: Request):

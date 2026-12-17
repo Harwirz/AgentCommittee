@@ -26,13 +26,13 @@ def fields(**data):
 
 
 @contextmanager
-def serve(path, settings=None, *, port=0, clock=time.time, admin_token=None):
+def serve(path, settings=None, *, port=0, clock=time.time, admin_token=None, driver=None):
     with socket.socket() as sock:
         sock.bind(("127.0.0.1", port))
         options = (settings or Settings()).model_copy(update={"port": sock.getsockname()[1]})
         team = Team(path, options, clock=clock)
         token = admin_token or "acl_" + secrets.token_urlsafe(32)
-        app = make_app(team, token, stopping=lambda: server.should_exit)
+        app = make_app(team, token, stopping=lambda: server.should_exit, driver=driver)
         server = uvicorn.Server(
             uvicorn.Config(
                 app,

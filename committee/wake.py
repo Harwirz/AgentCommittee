@@ -21,7 +21,7 @@ class Notice:
         require(re.fullmatch(r"M-[a-f0-9]{12}", self.message_id), "number", "通知编号无效")
 
 
-def reserve(team, adapter):
+def reserve(team, adapter, *, eligible=None):
     """Only a new position can be notified. Outstanding receipts block this recipient."""
     with team.store.transaction() as db:
         now = team.clock()
@@ -46,6 +46,9 @@ def reserve(team, adapter):
             (adapter, now - team.settings.wake_gap, now),
         ).fetchall()
         for row in rows:
+            # A probe must still cover this binding and message at reservation time.
+            if eligible is not None and not eligible(row):
+                continue
             name = row["agent_id"]
             count = db.execute(
                 "SELECT count(*) FROM native_wakes WHERE recipient=? AND notified>?", (name, now - 600)
@@ -84,7 +87,15 @@ def reserve(team, adapter):
     return None
 
 
-def finish(team, notice, success):
+_FAILURE_NOTES = {
+    "not_local": "Codex 本机队列找不到目标聊天，请核实原窗口",
+    "timeout": "Codex 通知超时，请核实原窗口",
+    "access": "无法运行 Codex 通知程序，请检查安装与权限",
+    "rejected": "Codex 未接受通知，请核实原窗口",
+}
+
+
+def finish(team, notice, success, *, failure=None):
     """Never turn an accepted command into an automatic acknowledgement or retry."""
     address = (notice.message_id, notice.recipient, notice.position)
     status = "sent" if success else "unknown"
@@ -97,9 +108,9 @@ def finish(team, notice, success):
             return
         if not success:
             db.execute(
-                """UPDATE delivery SET state='uncertain',note='通知结果未知，请核实原窗口'
+                """UPDATE delivery SET state='uncertain',note=?
                  WHERE message_id=? AND recipient=? AND position=? AND state='delivering'""",
-                address,
+                (_FAILURE_NOTES.get(failure, "通知结果未知，请核实原窗口"), *address),
             )
         db.execute(
             """UPDATE native_links SET status=? WHERE agent_id=? AND binding_id=?
@@ -126,31 +137,48 @@ def reminder(project, number):
     )
 
 
-def transmit(program, args):
+def _dispatch(program, args, *, diagnose=False):
     try:
-        return (
-            subprocess.run(
-                [program, *args],
-                check=False,
-                shell=False,
-                timeout=15,
-                stdin=subprocess.DEVNULL,
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL,
-                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
-            ).returncode
-            == 0
+        result = subprocess.run(
+            [program, *args],
+            check=False,
+            shell=False,
+            timeout=15,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.PIPE if diagnose else subprocess.DEVNULL,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
         )
-    except (OSError, subprocess.SubprocessError):
-        return False
+    except subprocess.TimeoutExpired:
+        return "timeout"
+    except OSError:
+        return "access"
+    except subprocess.SubprocessError:
+        return "unknown"
+    if result.returncode == 0:
+        return "sent"
+    # Keep only a category. CLI diagnostics may include paths and chat IDs.
+    error = (result.stderr or b"")[-4096:].lower()
+    if any(part in error for part in (b"no rollout found", b"thread not loaded", b"thread not found")):
+        return "not_local"
+    return "rejected"
 
 
-def queue_codex(team, program):
+def transmit(program, args):
+    return _dispatch(program, args) == "sent"
+
+
+def queue_codex(team, program, checks):
     if not program:
         return
-    entry = reserve(team, "codex")
+
+    def eligible(row):
+        check = checks.get(row["binding_id"])
+        return check and check.status == "local" and check.matches(row)
+
+    entry = reserve(team, "codex", eligible=eligible)
     if entry:
-        ok = transmit(
+        outcome = _dispatch(
             program,
             [
                 "queue",
@@ -159,5 +187,6 @@ def queue_codex(team, program):
                 "--message",
                 reminder(team.settings.project_id, entry.message_id),
             ],
+            diagnose=True,
         )
-        finish(team, entry, ok)
+        finish(team, entry, outcome == "sent", failure=outcome)
