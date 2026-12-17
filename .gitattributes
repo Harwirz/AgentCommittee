@@ -1,0 +1,4 @@
+* text=auto eol=lf
+# Preserve original byte hashes of the recorded test artifacts.
+docs/evidence/** -text
+*.png binary

@@ -13,6 +13,7 @@ from committee.demo import build
 ROOT = Path(__file__).resolve().parents[1]
 DOCS = ROOT / "docs" / "evidence"
 FILES = (
+    ".gitattributes",
     ".gitignore",
     "README.md",
     "AGENT_TEAM_SPEC.md",

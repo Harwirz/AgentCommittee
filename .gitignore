@@ -11,7 +11,12 @@ artifacts/
 *.db*
 *.key
 *.once
+*.dpapi
+*.pem
+*.pfx
+hint-*.json
 .env
+.env.*
 *.log
 *.bak
 lab/output/
