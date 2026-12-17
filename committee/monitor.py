@@ -9,7 +9,7 @@ from . import __version__
 
 URI = "ui://agentcommittee/monitor.html"
 MIME = "text/html;profile=mcp-app"
-ROOT = Path(__file__).with_name("console")
+ROOT = Path(__file__).with_name("ui")
 
 
 def page(settings):

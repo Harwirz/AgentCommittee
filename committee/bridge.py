@@ -9,6 +9,7 @@ import shutil
 import sys
 import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import httpx
@@ -75,6 +76,8 @@ class Driver:
 
     def __init__(self, team, directory):
         self.team = team
+        self.teams = lambda: (team,)
+        self.turn = 0
         self.path = directory / "notify.dpapi"
         self.ctx = context(team.settings)
         self.program = desktop.codex_program()
@@ -93,12 +96,18 @@ class Driver:
             if self.program != program:
                 self.checks = {}
             self.program = program
-        with self.team.store.transaction(write=False) as db:
-            enabled = {
-                row[0]
-                for row in db.execute("""SELECT adapter FROM members m JOIN native_links n
+        enabled = set()
+        codex = []
+        for team in self.teams():
+            with team.store.transaction(write=False) as db:
+                routes = {
+                    row[0]
+                    for row in db.execute("""SELECT adapter FROM members m JOIN native_links n
                       ON m.id=n.agent_id WHERE n.auto=1""")
-            }
+                }
+            enabled.update(routes)
+            if "codex" in routes:
+                codex.append(team)
         if "antigravity" in enabled and sys.platform == "win32":
             if not self.secret:
                 secret = secrets.token_bytes(32)
@@ -106,11 +115,21 @@ class Driver:
                 self.secret = secret
         elif self.secret:
             self.close()
-        if "codex" in enabled and self.program:
-            self.checks = codex_route.refresh(self.team, self.program, self.checks)
-            wake.queue_codex(self.team, self.program, self.checks)
-        else:
+        if not self.program or not codex:
             self.checks = {}
+        elif len(codex) == 1:
+            self.checks = self._notify_codex(codex[0])
+        else:
+            # Independent lookups and notifications must not serialize slow clients.
+            with ThreadPoolExecutor(max_workers=min(4, len(codex))) as pool:
+                self.checks = {
+                    k: v for group in pool.map(self._notify_codex, codex) for k, v in group.items()
+                }
+
+    def _notify_codex(self, team):
+        checks = codex_route.refresh(team, self.program, self.checks)
+        wake.queue_codex(team, self.program, checks)
+        return checks
 
     def channels(self):
         return {
@@ -143,13 +162,19 @@ class Driver:
             if isinstance(report, dict) and isinstance(report.get("id"), str):
                 prev = self.pending.pop(report["id"], None)
                 if prev:
-                    wake.finish(self.team, prev, report.get("ok") is True)
+                    wake.finish(*prev, report.get("ok") is True)
             self.pending = {k: v for k, v in self.pending.items() if k in self.recent}
-            notice = wake.reserve(self.team, "antigravity")
+            teams = self.teams()
             reply = {"time": int(now)}
-            if notice:
-                self.pending[nonce] = notice
-                reply.update(target=notice.target, number=notice.message_id)
+            for offset in range(len(teams)):
+                index = (self.turn + offset) % len(teams)
+                team = teams[index]
+                notice = wake.reserve(team, "antigravity")
+                if notice:
+                    self.pending[nonce] = (team, notice)
+                    self.turn = (index + 1) % len(teams)
+                    reply.update(target=notice.target, number=notice.message_id)
+                    break
             return {"packet": encrypt(key, self.ctx + "/" + nonce, reply)}
 
     def close(self):

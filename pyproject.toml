@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "agent-committee"
-version = "0.2.1"
+version = "0.3.0"
 description = "Local, explicit team collaboration for user-selected native sessions"
 requires-python = ">=3.10"
 dependencies = [
@@ -27,7 +27,7 @@ dev = ["pytest==9.2.0", "ruff==0.17.7", "playwright==1.66.0"]
 packages = ["committee"]
 
 [tool.setuptools.package-data]
-committee = ["schema/*.sql", "console/*.html", "console/*.css", "console/*.js", "console/*.svg"]
+committee = ["schema/*.sql", "ui/*.html", "ui/*.css", "ui/*.js", "ui/*.svg"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

@@ -9,7 +9,7 @@ function area(text,name,value='',rows=3,max=4000) {
 function select(text,name,options) {
   return `<label>${text}<select name="${name}">${options}</select></label>`;
 }
-function panel(title,html,submit='',onSubmit,kind='primary') {
+export function panel(title,html,submit='',onSubmit,kind='primary') {
   const dlg=$('dialog'), form=$('editor');
   form.innerHTML=`<div class="titleLine"><h2 id="modalTitle">${esc(title)}</h2>${mini('dismiss','关闭','x')}</div>
     <div class="modalBody">${html}</div><div id="formError" role="alert"></div>
@@ -24,7 +24,7 @@ function panel(title,html,submit='',onSubmit,kind='primary') {
       await onSubmit(Object.fromEntries(new FormData(form)));
       dlg.close();
     } catch(err) {
-      $('formError').textContent=err.message;
+      if ($('formError')) $('formError').textContent=err.message;
     } finally { submitBtn.disabled=false; }
   };
   if (!dlg.open) dlg.showModal();
@@ -109,12 +109,12 @@ function memberData(m,s) {
     <p>${m.control==='team'?'团队协作':'已接管 · '+date(m.held_at)} · 控制代次 ${m.epoch}</p>
     ${checks}
     <div class="row wrap">
-    ${m.native?button('unlinkNative','断开连线','',m.agent_id,'dangerText'):c.simulation?'':button('linkNative','连接原聊天','link',m.agent_id,'primary')}
-    ${c.simulation||m.native?'':button('probe','收发联调','signal',m.agent_id)}
+    ${m.native?button('unlinkNative','临时断开','',m.agent_id,'dangerText'):c.simulation?'':button('linkNative','连接原聊天','link',m.agent_id,'primary')}
+    ${c.simulation||m.native||m.binding_id?'':button('probe','收发联调','signal',m.agent_id)}
     ${m.binding_id && !m.native && !c.simulation && m.control==='team'?button('entry','本轮收件','copy',m.agent_id):''}
-    ${m.native?'':button('pair',m.binding_id?'重新配对':'配对','link',m.agent_id)}
+    ${m.native||m.binding_id?'':button('pair','手动配对','link',m.agent_id)}
     ${button('prompt','复制收件提示','copy',m.agent_id)}
-    ${m.binding_id||m.code_until>s.now?button('unbind','解绑','',m.agent_id,'dangerText'):''}
+    ${m.binding_id||m.code_until>s.now?button('endLine','解绑整条连线','',s.line.id,'dangerText'):''}
     </div></article>`;
 }
 
@@ -159,7 +159,7 @@ export function memberAction(s,m,action,send) {
   const id=m.agent_id, agent={agent_id:id,epoch:m.epoch};
   const route={...agent,generation:m.generation,binding_id:m.binding_id};
   if(action==='linkNative') return panel('连接 '+label(id)+' 原聊天',
-    `<p>只使用你选定的原聊天 ID。连线后，该聊天可读取分配给自己的团队消息并回复，组长能看到双方发送的内容。</p>
+    `<p>加入「${esc(s.line.name)}」。只使用你选定的原聊天 ID。连线后，该聊天可读取分配给自己的团队消息并回复，组长能看到双方发送的内容。</p>
     <label>${pretty(id)} 会话 ID<input name="conversation_id" autocomplete="off" spellcheck="false" required maxlength="36" pattern="[a-fA-F0-9]{8}(-[a-fA-F0-9]{4}){3}-[a-fA-F0-9]{12}" placeholder="xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx"></label>
     <label class="labConsent"><input type="checkbox" name="auto" checked><span>新消息到达时自动通知原聊天。${m.adapter==='antigravity'?'需要 Antigravity 通知组件。':'只排队，不打断正在进行的工作。'}</span></label>
     <p class="note">${m.binding_id?'请核实这是已配对的原聊天。连线后旧票立即失效。换聊天请先解绑。':'无法取得 ID 时，在原聊天用插件发起连线，再回到本页确认。'}</p>`,

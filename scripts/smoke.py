@@ -161,8 +161,9 @@ def check(archive, scratch):
                     time.sleep(0.2)
                 else:
                     raise TimeoutError("Isolated service unavailable")
-                assert "historyFilters" in client.get("/").text
-                assert client.get("/assets/timeline.js").is_success
+                assert "findLine" in client.get("/").text
+                assert client.get("/assets/lines.js").is_success
+                assert client.get("/assets/timeline.js").status_code == 404
                 assert client.get("/api/state").status_code == 401
                 payload = {
                     "jsonrpc": "2.0",
@@ -207,13 +208,30 @@ def check(archive, scratch):
 
                 if not iteration:
                     post("send", to="all", body="打包后验证")
-                state = client.get("/api/state").raise_for_status().json()
-                assert (
-                    len(state["messages"]) == 1
-                    and len(state["timeline"]) == 1
-                    and len(state["deliveries"]) == 2
+                state = client.get("/api/state?line_id=auto").raise_for_status().json()
+                assert len(state["messages"]) == 1 and len(state["deliveries"]) == 2
+                mid = state["messages"][0]["id"]
+                closed = bool(iteration and cli)
+                events = state["timeline"]
+                assert [e["category"] for e in events] == ["message"] + (
+                    ["receipt", "receipt"] if closed else []
+                )
+                assert all(e["ref"] == mid for e in events)
+                assert all(e["state"] == "invalid" for e in events[1:])
+                assert {d["recipient"] for d in state["deliveries"]} == {"codex", "antigravity"}
+                assert all(
+                    d["message_id"] == mid and d["state"] == ("invalid" if closed else "queued")
+                    for d in state["deliveries"]
                 )
                 assert state["messages"][0]["body"] == "打包后验证"
+                if iteration:
+                    assert state["line"]["message_count"] == 1
+                    if cli:
+                        assert state["line"]["ended"] is not None
+                    address = "/api/lines/" + state["line"]["id"] + "/export"
+                    log = client.get(address).raise_for_status().json()
+                    assert log["messages"] == state["messages"]
+                    assert "link_requests" not in log
                 if cli and not iteration:
                     # No mail is sent after binding. Test only an empty, temporary local profile.
                     target = str(uuid4())

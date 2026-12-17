@@ -16,10 +16,10 @@ from .browser import BrowserAccess
 from .contracts import StopService, parse
 from .core import Team
 from .errors import Rejected, require
+from .lines import Lines
 from .mcp import transport
-from .notification import claim_permit
 
-ASSETS = Path(__file__).with_name("console")
+ASSETS = Path(__file__).with_name("ui")
 
 
 class LocalOnly:
@@ -88,12 +88,12 @@ class LocalOnly:
         await self.app(scope, receive, respond)
 
 
-def overview(team, channels):
+def overview(team, channels, line_id=None):
     """Join a transient capability check to the current link, never to a previous one."""
-    state = team.state()
+    state = team.state(line_id) if isinstance(team, Lines) else team.state()
     checks = channels.get("routes", {})
     for member in state["members"]:
-        link = member["native"]
+        link = member.get("native")
         if not link or not link["auto"]:
             continue
         adapter = member["adapter"]
@@ -116,14 +116,17 @@ def overview(team, channels):
     # merely because the executable exists.
     if "codex" in public:
         public["codex"] = any(
-            m["adapter"] == "codex" and (m["native"] or {}).get("route") == "local"
+            m["adapter"] == "codex" and (m.get("native") or {}).get("route") == "local"
             for m in state["members"]
         )
     return {**state, "wake_channels": public}
 
 
 def make_app(team: Team, admin: str, *, stopping=lambda: False, request_stop=None, driver=None):
-    manager = transport(team)
+    lines = Lines(team)
+    if driver:
+        driver.teams = lambda: lines.teams
+    manager = transport(lines)
     access = BrowserAccess(team, admin)
 
     async def deliver():
@@ -135,7 +138,7 @@ def make_app(team: Team, admin: str, *, stopping=lambda: False, request_stop=Non
 
     async def sweep():
         while True:
-            await anyio.to_thread.run_sync(team.maintain)
+            await anyio.to_thread.run_sync(lines.maintain)
             await anyio.sleep(1)
 
     @asynccontextmanager
@@ -166,8 +169,7 @@ def make_app(team: Team, admin: str, *, stopping=lambda: False, request_stop=Non
             "app.js",
             "access.js",
             "app.css",
-            "timeline.js",
-            "timeline.css",
+            "lines.js",
             "forms.js",
             "views.js",
             "icons.svg",
@@ -207,8 +209,21 @@ def make_app(team: Team, admin: str, *, stopping=lambda: False, request_stop=Non
         return driver.channels() if driver else {}
 
     @api.get("/api/state")
-    def state():
-        return overview(team, channels())
+    def state(line_id: str | None = None):
+        try:
+            return overview(lines, channels(), line_id)
+        except Rejected as exc:
+            return JSONResponse(exc.public(), exc.status)
+
+    @api.get("/api/lines/{line_id}/export")
+    def export(line_id: str):
+        try:
+            return JSONResponse(
+                lines.export(line_id),
+                headers={"Content-Disposition": f'attachment; filename="committee-{line_id}.json"'},
+            )
+        except Rejected as exc:
+            return JSONResponse(exc.public(), exc.status)
 
     @api.post("/bridge/next")
     async def bridge_poll(request: Request):
@@ -229,7 +244,7 @@ def make_app(team: Team, admin: str, *, stopping=lambda: False, request_stop=Non
             token = request.headers.get("authorization", "").removeprefix("Bearer ")
             require(token.startswith("acw_"), "permit", "缺少通知授权", 403)
             data = await request.json()
-            number = await anyio.to_thread.run_sync(claim_permit, team, data, token)
+            number = await anyio.to_thread.run_sync(lines.claim, data, token)
             require(number, "stale", "消息已领取、失效或投递位置有变")
             return {"message_id": number}
         except (ValueError, UnicodeError):
@@ -246,7 +261,7 @@ def make_app(team: Team, admin: str, *, stopping=lambda: False, request_stop=Non
             while not stopping() and not await request.is_disconnected():
                 if token and not access.authorized(token):
                     break
-                revision = await anyio.to_thread.run_sync(team.store.revision)
+                revision = await anyio.to_thread.run_sync(lines.revision)
                 current = channels()
                 if revision != last or current != prior:
                     changed = "event: channels\n" if current != prior and prior else ""
@@ -276,7 +291,9 @@ def make_app(team: Team, admin: str, *, stopping=lambda: False, request_stop=Non
                 request_stop()
                 return {"service_id": team.service_id, "stopping": True}
             operator = request.scope["committee.operator"]
-            return await anyio.to_thread.run_sync(lambda: team.admin(action, params, operator=operator))
+            return await anyio.to_thread.run_sync(
+                lambda: lines.admin(action, params, operator=operator)
+            )
         except Rejected as exc:
             return JSONResponse(exc.public(), exc.status)
 

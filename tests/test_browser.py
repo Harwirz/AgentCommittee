@@ -98,13 +98,15 @@ def test_codex_binding_and_live_reachability_are_separate(browser, tmp_path):
         assert "当时记录 · 通知结果未知" in dialog.inner_text()
         assert "当前检查 · Codex 本机队列找不到" in dialog.inner_text()
         page.keyboard.press("Escape")
-        page.locator("[data-act=monitor]").click()
-        detail = page.locator("#historyDetail")
-        detail.get_by_text("当前检查", exact=False).wait_for()
-        assert "Codex · 待核实" in detail.inner_text()
+        page.locator("#feed [data-act=delivery]").click()
+        assert "待核实" in dialog.inner_text() and "通知结果未知" in dialog.inner_text()
+        page.keyboard.press("Escape")
         routes[binding] = dict(check, status="local")
-        detail.get_by_text("当前检查", exact=False).wait_for(state="hidden")
-        assert "当时记录 · 通知结果未知" in detail.inner_text()
+        page.locator("#members").get_by_text("本机队列找不到", exact=False).wait_for(state="hidden")
+        page.locator("#feed [data-act=delivery]").click()
+        dialog.locator("[data-act=receipt]").click()
+        assert "当前检查" not in dialog.inner_text()
+        assert "当时记录 · 通知结果未知" in dialog.inner_text()
         item = team.state()["deliveries"][0]
         assert item["message_id"] == mid and item["state"] == "uncertain"
         assert not errors
@@ -195,7 +197,9 @@ def test_responsive_demo(browser, tmp_path):
     instance, _ = build(tmp_path)
     with serve(instance.store.path, instance.settings) as (team, leader):
         page, errors = login(browser, team, leader)
-        page.locator("#right .proof").wait_for()
+        assert page.locator("#feed .message").count() == len(team.state()["messages"])
+        page.locator("#tasks .taskItem").first.click()
+        page.locator("#right .proof").first.wait_for()
         assert "ValueError" in page.locator("#right").inner_text()
         for width, height in ((1440, 900), (1280, 720), (1024, 768), (390, 844)):
             page.set_viewport_size({"width": width, "height": height})
@@ -217,7 +221,7 @@ def test_sse_disconnect_and_resume(browser, tmp_path):
         port = team.settings.port
         page, errors = login(browser, team, leader)
         token = leader.headers["Authorization"].split()[1]
-        page.locator("#teamCount").wait_for()
+        page.locator("#left #findLine").wait_for()
         lead(team, "send", to="all", body="第一次连接")
         page.get_by_text("第一次连接", exact=True).wait_for()
         assert not errors
@@ -337,6 +341,7 @@ def test_reviewer_can_finish_without_reopening_general_inbox(browser, tmp_path):
             evidence=["NEVER COPY THE EVIDENCE"],
         )
         page, errors = login(browser, team, leader)
+        page.locator("#tasks .taskItem").first.click()
         button = page.locator("#right [data-act=reviewEntry]")
         assert button.count() == 0
         page.evaluate("""Object.defineProperty(navigator,'clipboard',{value:{
@@ -459,6 +464,7 @@ def test_root_panel_tracks_requests_in_grandchildren(browser, tmp_path):
         )
         b.collect()
         page, errors = login(browser, team, leader)
+        page.locator("#tasks .taskItem").first.click()
         assert not page.locator("#manual").is_visible()
         b(
             "delegate_task",
@@ -496,6 +502,8 @@ def test_login_after_restart_prioritizes_changed_work_over_cancelled_test(browse
         lead(team, "cancel", task_id=extra, version=1)
     with serve(path) as (team, leader):
         page, errors = login(browser, team, leader)
+        assert page.locator("#room").inner_text() == page.locator("#lines b").first.inner_text()
+        page.locator("#tasks .taskItem").filter(has_text="继续这项工作").click()
         assert page.locator("#room").inner_text() == "继续这项工作"
         page.locator("#members [data-act=resume][data-id=codex]").click()
         text = page.locator("#editor").inner_text()
@@ -598,84 +606,6 @@ def test_approve_link_enable_stop_and_manual_address(browser, tmp_path):
         page.close()
 
 
-def test_monitor_sequence_live_and_historical(browser, tmp_path):
-    instance, _ = build(tmp_path)
-    with serve(instance.store.path, instance.settings) as (team, leader):
-        page, errors = login(browser, team, leader)
-        page.locator("[data-act=monitor]").click()
-        page.locator("#historyDetail h2").wait_for()
-        assert page.url.endswith("/#monitor")
-        assert page.locator("#lanes div").all_inner_texts() == [
-            "时间 ↓",
-            "组长",
-            "Codex",
-            "Antigravity",
-        ]
-        assert page.locator("#overviewTrack svg").count() == 1
-        assert page.locator("#steps .eventRow[aria-current=true]").is_visible()
-        assert page.locator("#sequence").evaluate("e=>e.scrollHeight-e.scrollTop-e.clientHeight<3")
-        assert page.locator("#follow").get_attribute("aria-pressed") == "true"
-        both = team.state()
-        selected = next(m for m in both["messages"] if m["kind"] == "task" and m["sender"] == "codex")
-        entry = next(
-            e for e in both["timeline"] if e["ref"] == selected["id"] and e["category"] == "message"
-        )
-        page.locator("[data-step=first]").click()
-        assert "核查空数组当前行为" in page.locator("#historyDetail").inner_text()
-        assert "ValueError" not in page.locator("#historyDetail").inner_text()
-        assert page.locator("#steps .eventRow").first.locator("svg use").count() == 2
-        row = page.locator(f'[data-n="{entry["n"]}"]')
-        assert (
-            row.get_attribute("data-from") == "codex" and row.get_attribute("data-to") == "antigravity"
-        )
-        assert row.locator("svg use").get_attribute("href") == "#towardRight"
-        row.click()
-        assert "独立设计边界测试" in page.locator("#historyDetail").inner_text()
-        assert "已确认" not in page.locator(".eventDelivery").inner_text()
-        assert (
-            page.locator("#steps [data-from=antigravity][data-to=codex] svg use").first.get_attribute(
-                "href"
-            )
-            == "#towardLeft"
-        )
-        screenshot(page, "monitor")
-        page.locator("#historyDetail").get_by_text("下一次收件变化", exact=False).click()
-        assert "已领取" in page.locator("#historyDetail").inner_text()
-        page.locator("[data-step=reset]").click()
-        page.locator("#historyKind").select_option("message")
-        assert page.locator("#historyPosition").inner_text().endswith("/ " + str(len(both["messages"])))
-        page.locator("#historyFrom").select_option("codex")
-        page.locator("#historyTo").select_option("antigravity")
-        page.locator("#historySearch").fill("请附异常类型")
-        page.locator("#historyDetail").get_by_text("跳到被回复的消息").click()
-        assert "需记录实际异常类型吗" in page.locator(".originalText").inner_text()
-        page.locator("[data-step=reset]").click()
-        page.locator("#overviewTrack").press("Home")
-        pinned = page.locator("#historyDetail").inner_text()
-        lead(team, "send", to="all", body="新消息 <img src=x onerror=alert(1)>")
-        page.get_by_text("新增 1 · 回到最新").wait_for()
-        assert page.locator("#historyDetail").inner_text() == pinned
-        page.locator("#follow").click()
-        assert "新消息 <img" in page.locator(".originalText").inner_text()
-        assert not page.locator("#monitor img").count()
-        lead(team, "send", to="codex", body="实时推送")
-        page.locator(".originalText").get_by_text("实时推送").wait_for()
-        page.reload()
-        page.locator("#historyDetail .originalText").wait_for()
-        assert "实时推送" in page.locator(".originalText").inner_text()
-        for w, h in [(1280, 720), (1000, 730), (760, 900), (641, 750), (390, 844), (320, 660)]:
-            page.set_viewport_size({"width": w, "height": h})
-            assert page.evaluate("document.documentElement.scrollWidth<=innerWidth")
-            assert page.evaluate("""[...document.querySelectorAll('#bar,#monitor,#historyFilters,#historyDetail')]
-                      .every(el=>el.scrollWidth<=el.clientWidth+1)"""), w
-            if w == 390:
-                screenshot(page, "monitor-mobile")
-        page.locator("[data-act=workgroup]").click()
-        page.locator("#feed").wait_for()
-        assert not errors
-        page.close()
-
-
 def test_plugin_monitor_open_button(browser, tmp_path):
     from committee.monitor import page as resource
 
@@ -692,8 +622,8 @@ def test_plugin_monitor_open_button(browser, tmp_path):
             shell.locator("#open").click()
         popup = new.value
         popup.wait_for_load_state("domcontentloaded")
-        assert popup.locator("#monitor").count() == 1, trace
-        popup.locator("#monitor").wait_for(timeout=5000)
+        assert popup.locator("#monitor,#sequence").count() == 0, trace
+        popup.locator("#feed").wait_for(timeout=5000)
         assert popup.url == team.settings.origin + "/#monitor"
         assert popup.locator("#key").input_value() == ""
         popup.close()
@@ -717,95 +647,206 @@ def test_plugin_monitor_open_button(browser, tmp_path):
         page.close()
 
 
-def test_monitor_long_history_positions_and_approval(browser, tmp_path):
-    from uuid import uuid4
+def test_line_sidebar_history_and_confirmation(browser, tmp_path):
+    # Two simultaneously usable lines. Confirm browser drafts, export, archive
+    # and deletion never affect the other pair. All names and messages are synthetic.
+    with serve(tmp_path / "history.db") as (team, client):
+        page, errors = login(browser, team, client)
+        form = page.locator("#editor")
+        submit = form.locator("[type=submit]")
 
-    from committee import mail
-    from committee.protocol import Identity
+        def create(name):
+            page.locator("#left [data-act=newLine]").click()
+            form.locator("[name=name]").fill(name)
+            submit.click()
+            page.locator("#dialog").wait_for(state="hidden")
+            page.locator("#room").get_by_text(name, exact=True).wait_for()
+            return page.locator("#lines [aria-current=page]").get_attribute("data-id")
 
-    with serve(tmp_path / "long.db") as (team, leader):
-        with team.store.transaction() as db:
-            for i in range(1000):
-                mail.enqueue(db, team.clock(), "leader", "codex", f"历史消息 {i + 1:04d}")
-            team.store.changed(db)
-        page, errors = login(browser, team, leader)
-        page.locator("[data-act=monitor]").click()
-        page.locator("#historyDetail .originalText").wait_for()
-        timeline = page.locator("#sequence")
-        thumbnail = page.locator("#overviewTrack")
-        count = page.locator("#historyPosition")
-        assert count.inner_text() == "1000 / 1000"
-        assert page.locator("#steps .eventRow").count() < 75
-        assert page.locator("#historyDetail .originalText").inner_text() == "历史消息 1000"
-        thumb = thumbnail.bounding_box()
-        thumbnail.click(position={"x": 20, "y": thumb["height"] * 0.25})
-        chosen = int(count.inner_text().split("/")[0])
-        assert 246 <= chosen <= 254
-        assert page.locator("#historyDetail .originalText").inner_text() == f"历史消息 {chosen:04d}"
-        assert page.locator("#steps .eventRow[aria-current=true]").is_visible()
-        top = timeline.evaluate("e=>e.scrollTop")
-        lead(team, "send", to="codex", body="最后一条")
-        page.get_by_text("新增 1 · 回到最新").wait_for()
-        assert timeline.evaluate("e=>e.scrollTop") == top
-        page.locator("#follow").click()
-        assert page.locator("#historyDetail .originalText").inner_text() == "最后一条"
-        page.locator("#historySearch").fill("历史消息 0583")
-        assert count.inner_text() == "1 / 1"
-        assert page.locator("#steps .eventRow").count() == 1
-        page.locator("#historySearch").fill("absent")
-        assert page.locator("#noHistory").is_visible()
-        assert not page.locator("#steps .eventRow").count()
-        page.locator("[data-step=reset]").click()
-        identity = Identity("codex", str(uuid4()))
-        team.call("connect", request(team), identity=identity)
-        page.locator("#waitingLinks").click()
-        page.locator("#proposals").wait_for()
-        assert identity.target[-8:] in page.locator("#proposals").inner_text()
-        assert identity.target not in page.content()
-        page.locator("[data-act=declineLink]").click()
-        page.locator("#proposals").wait_for(state="hidden")
+        def choose(line):
+            page.locator(f'#lines [data-act=line][data-id="{line}"]').click()
+            page.locator(f'#lines [data-id="{line}"][aria-current=page]').wait_for()
+
+        def post(text):
+            page.locator("#body").fill(text)
+            page.locator("#body").press("Control+Enter")
+            page.locator("#feed").get_by_text(text, exact=True).wait_for()
+
+        def menu(line, action):
+            page.locator(f'#lines [data-act=lineMenu][data-id="{line}"]').click()
+            form.locator(f'[data-act="{action}"]').click()
+
+        x = create("自然语言处理")
+        post("只给第一组的材料")
+        page.locator("#body").fill("第一组的草稿")
+        y = create("插画草图")
+        assert not page.locator("#body").input_value()
+        assert "只给第一组的材料" not in page.locator("#feed").inner_text()
+        post("只给第二组的材料")
+        choose(x)
+        assert page.locator("#body").input_value() == "第一组的草稿"
+        assert page.locator("#feed .message").count() == 1
+        # Export a different line directly from its own menu.
+        menu(y, "export")
+        assert "插画草图" in form.inner_text()
+        with page.expect_download() as download:
+            submit.click()
+        record = json.loads(download.value.path().read_text(encoding="utf-8"))
+        assert record["line"]["id"] == y
+        assert [m["body"] for m in record["messages"]] == ["只给第二组的材料"]
+        assert "第一组" not in json.dumps(record, ensure_ascii=False)
+        assert page.locator("#room").inner_text() == "自然语言处理"
+        menu(y, "endLine")
+        assert "插画草图" in form.inner_text()
+        submit.click()
+        page.locator("#dialog").wait_for(state="hidden")
+        choose(y)
+        assert not page.locator("#compose").is_visible()
+        assert not page.locator("#feed [data-act=reply]").count()
+        page.locator("#lineInfo [data-act=renameLine]").click()
+        form.locator("[name=name]").fill("海报 <b>留档</b>")
+        submit.click()
+        page.get_by_text("海报 <b>留档</b>", exact=True).first.wait_for()
+        assert not page.locator("#room b").count()
+        page.locator("#lineInfo [data-act=archiveLine]").click()
+        page.locator("#archiveGroup [aria-current=page]").wait_for()
+        page.reload()
+        page.locator("#archiveGroup [aria-current=page]").wait_for()
+        assert page.locator("#room").inner_text() == "海报 <b>留档</b>"
+        page.locator("#lineInfo [data-act=archiveLine]").click()
+        page.locator("#archiveGroup").wait_for(state="detached")
+        page.locator("#findLine").fill("海报")
+        assert page.locator("#lines .chooseLine").count() == 1
+        page.locator("#findLine").fill("")
+        page.locator("#lineInfo [data-act=deleteLine]").click()
+        assert "1 条消息" in form.inner_text() and "无法撤销" in form.inner_text()
+        page.keyboard.press("Escape")
+        assert len(client.get("/api/state").json()["lines"]) == 2
+        menu(y, "deleteLine")
+        submit.click()
+        page.locator("#room").get_by_text("自然语言处理", exact=True).wait_for()
+        assert page.locator("#lines .chooseLine").count() == 1
+        assert page.locator("#feed .message p").inner_text() == "只给第一组的材料"
         assert not errors
         page.close()
 
 
-def test_monitor_no_future_result_on_prior_disagreement_and_follow_replies(browser, tmp_path):
-    # Equal timestamps are intentional. Version alone does not associate a result
-    # with an ordinary earlier message or make a claim a completed review.
-    with serve(tmp_path / "pre.db", clock=lambda: 1800000000) as (team, leader):
-        left, right = Mock(team, "codex"), Mock(team, "antigravity")
-        task = lead(
-            team,
-            "create_task",
-            to="codex",
-            reviewer="antigravity",
-            title="先后顺序",
-            instruction="核对一个问题",
-            acceptance=["交回测试结果"],
+def test_chronological_discussion_paging_search_and_quotes(browser, tmp_path):
+    with serve(tmp_path / "feed.db") as (team, client):
+        a, b = Mock(team, "codex"), Mock(team, "antigravity")
+        first = b("send_message", to="codex", body="这幅画的原始描述 <script>bad</script>")[
+            "message_id"
+        ]
+        a.collect()
+        for n in range(90):
+            lead(team, "send", to="codex", body=f"讨论中的其他内容 {n}")
+        a("reply", reply_to=first, body="对原始描述的回复")
+        page, errors = login(browser, team, client)
+        assert not page.locator("#monitor,#sequence,[data-act=monitor]").count()
+        assert page.locator("#feed .message").count() == 80
+        page.locator("#feed .quoted").click()
+        assert page.locator("#feed .message.highlight").get_attribute("data-message") == first
+        assert not page.locator("#feed script").count()
+        assert page.locator("#feed .message").count() == 92
+        page.locator("#discuss .iconOnly[data-act=find]").click()
+        page.locator("#findMessage").fill("讨论中的其他内容 29")
+        assert page.locator("#feed .message").count() == 1
+        page.locator("#findMessage").press("Escape")
+        page.locator("[data-act=more]").click()
+        assert page.locator("#feed .message").count() == 92
+        order = [m["id"] for m in team.state()["messages"]]
+        assert (
+            page.locator("#feed .message").evaluate_all("els=>els.map(el=>el.dataset.message)") == order
         )
-        refs = {"task_id": task["task_id"], "version": 1}
-        left.collect()
-        right.collect()
-        left("respond_task", **refs, decision="accept")
-        question = right("send_message", **refs, to="codex", kind="disagreement", body="有一点疑问")
-        left.collect()
-        left("reply", reply_to=question["message_id"], version=1, body="正在查证")
-        result = left(
-            "submit_result", **refs, summary="后来的成果", evidence=["证据通过"], artifacts=["work/ok"]
-        )
-        right.collect()
-        right("review_result", **refs, result_id=result["result_id"], verdict="pass", comment="已核对")
-        page, errors = login(browser, team, leader)
-        page.locator("[data-act=monitor]").click()
-        page.locator(".eventRow").filter(has_text="有一点疑问").click()
-        detail = page.locator("#historyDetail")
-        assert "后来的成果" not in detail.inner_text()
-        assert "已核对" not in detail.inner_text()
-        detail.get_by_text("查看 Codex 的回复", exact=False).click()
-        assert "正在查证" in detail.inner_text()
-        detail.get_by_text("跳到被回复的消息").click()
-        assert "有一点疑问" in detail.inner_text()
-        page.locator("#follow").click()
-        assert "后来的成果" in detail.inner_text()
-        assert "已核对" in detail.inner_text()
+        page.locator("#feed").evaluate("e=>e.scrollTop=0")
+        lead(team, "send", to="all", body="实时收到一条消息")
+        page.locator("#feed").get_by_text("实时收到一条消息", exact=True).wait_for()
+        assert page.locator("#feed").evaluate("e=>e.scrollTop") == 0
+        page.locator("#jumpLatest").click()
+        assert page.locator("#feed").evaluate("e=>e.scrollHeight-e.scrollTop-e.clientHeight<3")
+        assert not errors
+        page.close()
+
+
+def test_direct_pair_ui_simultaneous_discussions_and_mobile(browser, tmp_path):
+    from tests.test_lines import endpoint
+
+    with serve(tmp_path / "pairs.db") as (team, client):
+        page, errors = login(browser, team, client)
+        a, b = endpoint("codex"), endpoint("antigravity")
+        page.locator("#left [data-act=newLine]").click()
+        form = page.locator("#editor")
+        form.locator("[name=name]").fill("灯塔插画")
+        form.locator("summary").click()
+        form.locator("[name=endpoint_codex]").fill(a.target)
+        form.locator("[name=endpoint_antigravity]").fill(b.target)
+        form.locator("[name=auto]").uncheck()
+        form.locator("[type=submit]").click()
+        page.locator("#room").get_by_text("灯塔插画", exact=True).wait_for()
+        page.locator("#dialog").wait_for(state="hidden")
+        assert team.state()["members"][1]["native"]
+        assert a.target not in page.content() and b.target not in page.content()
+        line = page.locator("#lines [aria-current=page]").get_attribute("data-id")
+
+        def post(action, **data):
+            return client.post("/api/" + action, json=request(team, **data)).raise_for_status().json()
+
+        def chat(sender, to, body, reply=None):
+            action = "reply" if reply else "send_message"
+            args = {"reply_to": reply} if reply else {"to": to.source}
+            mid = team.call(action, request(team, body=body, **args), identity=sender)["message_id"]
+            batch = team.call("read_inbox", request(team, only=mid), identity=to)
+            assert batch["messages"][0]["body"] == body
+            team.call("ack_message", request(team, message_id=mid), identity=to)
+            return mid
+
+        one = chat(b, a, "想画一座雨后的灯塔，前景留一条通向海边的小路。你觉得用什么色调合适？")
+        chat(a, b, "用灰蓝色画天和海，灯塔窗口留一小块暖黄。可以把小路放在左下角，引向塔身。", one)
+        two = chat(b, a, "就按这个构图画吧。远处加一艘白帆船，画面里不用文字。")
+        chat(a, b, "插画已经完成，灯塔和白帆船都保留在画面里。", two)
+        chat(b, a, "收到。窗口那点暖光正好，保留这一版。")
+        page.locator("#feed .message").last.get_by_text(
+            "收到。窗口那点暖光正好，保留这一版。"
+        ).wait_for()
+        for name in ("文献整理", "均值函数复核"):
+            old = post("create_line", name=name)["line_id"]
+            post("send", line_id=old, to="all", body="已结束的练习")
+            post("end_line", line_id=old, version=1, confirm=old)
+        post("archive_line", line_id=old, version=2, archived=True)
+        other = post(
+            "create_line",
+            name="自然语言处理",
+            auto=False,
+            endpoints={
+                "codex": endpoint("codex").target,
+                "antigravity": endpoint("antigravity").target,
+            },
+        )["line_id"]
+        page.locator(f'#lines [data-id="{other}"]').first.wait_for()
+        page.locator("#body").fill("当前草稿只属于灯塔插画")
+        post("send", line_id=other, to="all", body="单独一组的检查")
+        page.locator("#lines .unread").wait_for()
+        assert page.locator("#body").input_value() == "当前草稿只属于灯塔插画"
+        assert page.locator("#lines [aria-current=page]").get_attribute("data-id") == line
+        assert "单独一组的检查" not in page.locator("#feed").inner_text()
+        assert page.locator("#feed .message").count() == 5
+        page.locator("#body").fill("")
+        page.locator("#body").blur()
+        page.locator("#toast").wait_for(state="hidden")
+        page.locator("#feed").evaluate("e=>e.scrollTop=0")
+        screenshot(page, "lines")
+        page.locator("#feed .quoted").last.click()
+        assert page.locator(".message.highlight").get_attribute("data-message") == two
+        page.set_viewport_size({"width": 390, "height": 844})
+        page.locator("#mobile [data-panel=left]").click()
+        page.locator(f'#lines [data-act=line][data-id="{other}"]').click()
+        page.locator("#feed").get_by_text("单独一组的检查", exact=True).wait_for()
+        assert not page.locator("#left").is_visible()
+        page.locator("#mobile [data-panel=left]").click()
+        page.locator("#lines [data-act=line]").filter(has_text="文献整理").click()
+        page.locator("#readOnly").wait_for()
+        assert not page.locator("#compose").is_visible()
+        screenshot(page, "line-history-390")
+        assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
         assert not errors
         page.close()

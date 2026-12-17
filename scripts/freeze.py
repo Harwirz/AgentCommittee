@@ -86,7 +86,7 @@ def freeze():
         "--copy-metadata",
         "anyio",
     ]
-    for name in ("schema", "console"):
+    for name in ("schema", "ui"):
         args.extend(["--add-data", f"{ROOT / 'committee' / name};committee/{name}"])
     for module in EXCLUDE:
         args.extend(["--exclude-module", module])

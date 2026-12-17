@@ -1,12 +1,16 @@
 import {$,label,esc,icon,mini,opt,roster,done,renderBar,renderSide,renderFeed,renderDetail,updateSeen} from './views.js';
-import {taskForm,manageTask,publishForm,confirmBox,diagnostics,memberAction,issues,resolveItem,reviewEntry} from './forms.js';
+import {taskForm,manageTask,publishForm,diagnostics,memberAction,issues,resolveItem,reviewEntry} from './forms.js';
 import {authorize,enroll,logout,watchLogout} from './access.js';
-import {showTimeline} from './timeline.js';
+import {renderLines,renderList,approve,lineAction,deliveryDetails} from './lines.js';
 
 let state=null, selected='', filter='all', quote=null, connection=null, offline=false;
 let timer, writing=false, pending=null;
 const drafts=new Map();
 let context=null;
+let requested=history.state?.line||'auto', requestNo=0;
+let switching=false;
+const readOnly=()=>state?.line.ended!=null || state?.line.empty;
+const lineKey=id=>'line/'+id+'/';
 let syncedAt=0;
 setInterval(()=>{ if(state) updateSeen(state.now+(performance.now()-syncedAt)/1000); },30000);
 const current = () => state?.tasks.find(t=>t.id===selected);
@@ -22,7 +26,7 @@ function disconnect(flag) {
   offline=flag;
   $('connection').hidden=!flag;
   $('workspace').classList.toggle('offline',flag);
-  $('compose').querySelector('button[type=submit]').disabled=flag||done(current());
+  $('compose').querySelector('button[type=submit]').disabled=flag||done(current())||readOnly();
 }
 async function api(path,data,signal,retry=true) {
   const key=await authorize(!retry||(path==='events' && offline));
@@ -39,6 +43,7 @@ async function api(path,data,signal,retry=true) {
     const error=await response.json().catch(()=>({}));
     const failure=Error(error.message||'请求未成功，请核对服务状态');
     failure.definitive=response.status<500;
+    failure.code=error.error;
     throw failure;
   }
   return path==='events'?response:response.json();
@@ -47,7 +52,7 @@ function renderComposer() {
   const t=current(), recipient=$('recipient');
   const closed=done(t);
   if (closed) quote=null;
-  const next=[state.id,selected,t?.version,quote?.id].join('/');
+  const next=lineKey(state.line.id)+[selected,t?.version,quote?.id].join('/');
   let to=recipient.value;
   if (context!==next) {
     if (context && $('body').value) drafts.set(context,{body:$('body').value,to});
@@ -66,6 +71,7 @@ function renderComposer() {
   for (const field of $('compose').elements) field.disabled=closed;
   $('compose').querySelector('button[type=submit]').disabled=closed||offline;
   $('replying').hidden=!quote;
+  if (!quote) $('replying').replaceChildren();
   if (quote) $('replying').innerHTML=`<span>回复 ${esc(label(quote.sender))} · ${esc(quote.body)}</span>${mini('unreply','取消回复','x')}`;
   recipient.disabled=closed || !!quote;
   $('body').placeholder=closed?'此任务已结束，回到全部讨论可发送新消息':'输入要分享的内容…';
@@ -73,39 +79,79 @@ function renderComposer() {
   $('privacy').innerHTML=icon('lock')+(closed?'任务记录已保留':(publicPost?'全组可见':'定向协作 · 组长可见')+' · 不自动读取原生私聊');
 }
 function render(jump=false) {
+  document.title=(state.line.empty?'团队讨论':state.line.name)+' · Agent Committee';
+  $('newHint').hidden=!state.line.empty;
   renderBar(state);
-  const monitor=location.hash==='#monitor';
-  $('monitor').hidden=!monitor;
-  $('mobile').hidden=monitor;
-  document.querySelector('main').hidden=monitor;
-  document.title='Agent Committee · '+(monitor?'团队监视':'工作组');
-  if (monitor) {
-    $('waitingLinks').hidden=!state.link_requests.length;
-    $('waitingLinks').textContent=state.link_requests.length+' 项连线待确认';
-    showTimeline(state);
-    return;
-  }
+  renderLines(state);
   renderSide(state,selected);
   renderFeed(state,selected,filter,jump);
   renderDetail(state,selected);
   renderComposer();
 }
-window.addEventListener('hashchange',()=>{if(state)render(true);});
-async function refresh(reset=false) {
-  const next=await api('state',undefined,AbortSignal.timeout(8000));
-  if (!reset && state && next.revision<state.revision) return;
-  if (state?.id!==next.id || (selected&&!next.tasks.some(t=>t.id===selected))) {
-    const roots=next.tasks.filter(t=>!t.parent_id);
-    const open=roots.filter(t=>!done(t)).at(-1);
-    selected=(open||(next.messages.at(-1)?.task_id?roots.at(-1):null))?.id||'';
-    quote=null;
+function discard(id) {
+  for(const key of drafts.keys()) if(key.startsWith(lineKey(id))) drafts.delete(key);
+  if(context?.startsWith(lineKey(id))) {
+    context=null; $('body').value=''; quote=null;
   }
-  if (quote?.task_id && !next.tasks.some(t=>t.id===quote.task_id && !done(t) && t.version===quote.version)) quote=null;
-  if (quote?.expires && quote.expires<=next.now) quote=null;
+}
+function clearSearch() {
+  $('findMessage').value='';
+  $('searchBar').hidden=true;
+}
+async function refresh(reset=false) {
+  const n=++requestNo, target=requested;
+  let next;
+  try {
+    next=await api('state?line_id='+encodeURIComponent(target),undefined,AbortSignal.timeout(8000));
+  } catch(err) {
+    if(n!==requestNo) return;
+    if(err.code!=='line' || target==='auto') throw err;
+    discard(target);
+    requested='auto';
+    if($('dialog').open) $('dialog').close();
+    return refresh(true);
+  }
+  if(n!==requestNo) return;
+  const changed=state?.line.id!==next.line.id;
+  if(changed) {
+    selected=''; quote=null; setFilter('all'); clearSearch();
+    $('right').scrollTop=0;
+    if($('dialog').open&&!writing) $('dialog').close();
+  }
+  if(next.line.ended!=null) {
+    discard(next.line.id);
+    if(!changed && state.line.ended==null && $('dialog').open) $('dialog').close();
+  }
+  for(const line of state?.lines||[]) {
+    if(!next.lines.some(entry=>entry.id===line.id&&entry.ended==null)) discard(line.id);
+  }
+  if(selected&&!next.tasks.some(t=>t.id===selected)) { selected='';quote=null; }
+  if(quote?.task_id&&!next.tasks.some(t=>t.id===quote.task_id&&!done(t)&&t.version===quote.version)) quote=null;
+  if(quote?.expires&&quote.expires<=next.now) quote=null;
+  const stable=!changed && !reset && state.revision===next.revision &&
+    state.line.ended===next.line.ended && state.service_id===next.service_id &&
+    JSON.stringify(state.wake_channels)===JSON.stringify(next.wake_channels) &&
+    state.members.every((m,i)=>m.native?.route===next.members[i]?.native?.route);
   state=next;
+  requested=next.line.id;
+  history.replaceState({line:requested},'');
   syncedAt=performance.now();
-  render(reset);
+  if(stable) renderLines(state);
+  else render(reset||changed);
   disconnect(false);
+}
+async function selectLine(id) {
+  if(writing||switching) return;
+  switching=true;
+  requested=id;
+  try {
+    await refresh(true);
+    switchPanel('center');
+    $('feed').scrollTop=$('feed').scrollHeight;
+  } catch(err) {
+    requested=state.line.id;
+    throw err;
+  } finally { switching=false; }
 }
 // Send revision numbers over SSE. Rebuild from committed state on every reconnect.
 async function watch(signal) {
@@ -125,7 +171,7 @@ async function watch(signal) {
           const block=buffer.slice(0,i);
           buffer=buffer.slice(i+2);
           const match=block.match(/^data: (\d+)$/m);
-          if (match && (offline || Number(match[1])!==state.revision || block.startsWith('event: channels'))) await refresh(offline);
+          if (match && !switching) await refresh(offline);
           delay=750;
         }
       }
@@ -144,7 +190,6 @@ async function enter() {
   await refresh(true);
   $('gate').hidden=true;
   $('workspace').hidden=false;
-  if (!$('monitor').hidden) showTimeline(state,true);
   $('feed').scrollTop=$('feed').scrollHeight;
   connection=new AbortController();
   watch(connection.signal);
@@ -173,7 +218,11 @@ $('login').onsubmit=signIn;
 $('gate').hidden=true;
 signIn();
 async function send(action,data) {
-  if (writing) throw Error('上一个操作仍在处理中');
+  if (writing || switching) throw Error('上一个操作仍在处理中');
+  const origin=state.line.id;
+  data={line_id:origin,...data};
+  if(state.line.ended!=null&&!['create_line','rename_line','archive_line','delete_line','end_line','decide_link'].includes(action))
+    throw Error('这条连线已解绑，仅供回看');
   if (offline) throw Error('服务离线，请等待重新连接');
   writing=true;
   const fingerprint=JSON.stringify([state.id,action,data]);
@@ -181,11 +230,20 @@ async function send(action,data) {
   try {
     const result=await api(action,{project_id:state.id,request_id:pending.id,...data},AbortSignal.timeout(10000));
     if (action==='create_task') { selected=result.task_id; quote=null; setFilter('all'); }
+    if(action==='delete_line') {
+      discard(data.line_id);
+      if(data.line_id===origin) requested='auto';
+    }
+    if(action==='create_line'||(action==='decide_link'&&data.approve)) {
+      requested=result.line_id;
+      $('findLine').value='';
+      switchPanel('center');
+    }
     await refresh();
     pending=null;
     if (action==='issue_pair'||action==='probe'||action==='issue_entry') toast('指令已生成，仅粘贴到指定窗口。');
     else if (result.delivery_status==='queued') toast('已入队。收件后会在消息下方显示回执。');
-    else toast('已更新');
+    else toast(({create_line:'已创建连线，可在成员栏接入两端',end_line:'连线已结束，记录已保留',delete_line:'已删除这条连线的历史',rename_line:'已重命名',archive_line:data.archived?'已归档':'已取消归档'})[action]||'已更新');
     return result;
   } catch(err) {
     if (err.definitive) {pending=null; throw err;}
@@ -207,13 +265,12 @@ function setFilter(value) {
   filter=value;
   for (const el of document.querySelectorAll('[data-filter]')) el.setAttribute('aria-pressed',String(el.dataset.filter===filter));
 }
-function exportTeam() {
-  const {members,link_requests,wake_channels,...publicState}=state;
-  const data={...publicState, members:members.map(({agent_id,role,adapter})=>({agent_id,role,adapter})),
-    visibility:'仅组长留存，含定向协作。请勿转发整个文件。'};
+async function download(line) {
+  const record=await api('lines/'+encodeURIComponent(line.id)+'/export');
   const link=document.createElement('a');
-  link.download=`${state.id}-team-${state.revision}.json`;
-  link.href=URL.createObjectURL(new Blob([JSON.stringify(data,null,2)],{type:'application/json'}));
+  const name=record.line.name.replace(/[\\/:*?"<>|\u0000-\u001f]/g,'_').slice(0,80);
+  link.download=`${name}-${line.id.slice(-6)}.json`;
+  link.href=URL.createObjectURL(new Blob([JSON.stringify(record,null,2)],{type:'application/json'}));
   link.click();
   setTimeout(()=>URL.revokeObjectURL(link.href),2000);
 }
@@ -221,11 +278,29 @@ async function act(action,id) {
   const person=state.members.find(m=>m.agent_id===id);
   const task=state.tasks.find(t=>t.id===id);
   switch (action) {
-    case 'monitor': location.hash='monitor'; break;
-    case 'workgroup': location.hash=''; break;
-    case 'connections':
-      switchPanel('left'); location.hash=''; $('left').scrollTop=0; break;
+    case 'line': return selectLine(id);
+    case 'connections': switchPanel('left'); $('left').scrollTop=0; break;
+    case 'lineMenu': case 'newLine': case 'renameLine': case 'endLine':
+    case 'archiveLine': case 'deleteLine': case 'export':
+      return lineAction(state,action,id,send,download);
+    case 'find':
+      if($('searchBar').hidden) {
+        $('searchBar').hidden=false;
+        $('findMessage').focus();
+      } else { clearSearch(); renderFeed(state,selected,filter,true); }
+      break;
+    case 'more': renderFeed(state,selected,filter,false,'more'); break;
+    case 'latest': $('feed').scrollTop=$('feed').scrollHeight;break;
+    case 'jump':
+      clearSearch(); setFilter('all');
+      if(selected&&state.messages.find(m=>m.id===id)?.task_id!==selected) {
+        selected='';quote=null;render();
+      }
+      renderFeed(state,selected,filter,false,id);
+      break;
+    case 'delivery': deliveryDetails(state,id); break;
     case 'logout':
+      history.replaceState(null,'');
       connection?.abort();
       await logout().catch(()=>{});
       location.reload();
@@ -233,7 +308,7 @@ async function act(action,id) {
     case 'dismiss': $('dialog').close(); break;
     case 'task':
       $('dialog').close(); selected=id; quote=null;
-      if (location.hash==='#monitor') location.hash='';
+      clearSearch();
       setFilter('all'); render(true); $('right').scrollTop=0;
       switchPanel('center'); break;
     case 'new': case 'sample': case 'revise': taskForm(state,action,task,send); break;
@@ -242,8 +317,9 @@ async function act(action,id) {
     case 'pair': case 'probe': case 'entry': case 'hold': case 'resume': case 'unbind':
     case 'linkNative': case 'unlinkNative': case 'toggleWake':
       memberAction(state,person,action,send); break;
-    case 'approveLink': case 'declineLink':
-      await send('decide_link',{proposal:id,approve:action==='approveLink'});
+    case 'approveLink': return approve(state,id,send);
+    case 'declineLink':
+      await send('decide_link',{proposal:id,approve:false});
       break;
     case 'reviewEntry': reviewEntry(state,id,send); break;
     case 'member': diagnostics(state,person); break;
@@ -258,9 +334,6 @@ async function act(action,id) {
     case 'job': case 'receipt': resolveItem(state,action,id,send); break;
     case 'publish': publishForm(state,current(),send); break;
     case 'pause': await send('pause',{paused:!state.paused}); break;
-    case 'export':
-      confirmBox('导出团队记录','导出包含组长可见的定向协作。仅供本机留存，请勿整份转发。','导出 JSON',exportTeam);
-      break;
     case 'reply':
       quote=state.messages.find(m=>m.id===id);
       renderComposer(); $('body').focus(); break;
@@ -278,18 +351,24 @@ async function act(action,id) {
 }
 document.addEventListener('click',async e=>{
   const el=e.target.closest('button');
-  if (!el||el.disabled) return;
+  if (!el||el.disabled||switching) return;
   if (el.dataset.panel) return switchPanel(el.dataset.panel);
   if (el.dataset.filter) { setFilter(el.dataset.filter); renderFeed(state,selected,filter,true); return; }
   if (!el.dataset.act) return;
   try {await act(el.dataset.act,el.dataset.id||'');}
-  catch(err) {if ($('dialog').open) $('formError').textContent=err.message; else toast(err.message);}
+  catch(err) {if ($('dialog').open && $('formError')) $('formError').textContent=err.message; else toast(err.message);}
+});
+$('dialog').addEventListener('close',()=>{
+  if(!$('dialog').open) {
+    $('editor').replaceChildren();
+    $('editor').onsubmit=null;
+  }
 });
 $('recipient').onchange=renderComposer;
 $('compose').onsubmit=async event=>{
   event.preventDefault();
   const body=$('body').value.trim();
-  if (!body) return;
+  if (!body||readOnly()) return;
   const task=current(), source=context, original=$('body').value;
   try {
     if (quote) await send('reply',{body,reply_to:quote.id,version:quote.version});
@@ -302,4 +381,12 @@ $('compose').onsubmit=async event=>{
 };
 $('body').onkeydown=e=>{
   if (e.key==='Enter' && (e.ctrlKey||e.metaKey) && !e.isComposing) $('compose').requestSubmit();
+};
+
+$('findLine').oninput=()=>renderList(state);
+$('findMessage').oninput=()=>renderFeed(state,selected,filter,true);
+$('findMessage').onkeydown=e=>{if(e.key==='Escape') act('find');};
+$('feed').onscroll=()=>{
+  const feed=$('feed');
+  $('jumpLatest').hidden=feed.scrollHeight-feed.scrollTop-feed.clientHeight<95;
 };

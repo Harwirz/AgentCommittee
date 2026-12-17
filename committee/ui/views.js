@@ -82,14 +82,13 @@ export function bindingState(m,now) {
   return m.capabilities.simulation?'模拟演示':'已配对 · 手动收件';
 }
 export function renderBar(s) {
-  const sim=s.members.every(m=>m.capabilities.simulation);
-  $('project').innerHTML=`${icon('folder')}<span title="${esc(s.id)}">${esc(s.title)}</span>${sim?'<em>模拟</em>':''}`;
+  const sim=s.members.every(m=>m.capabilities?.simulation);
+  $('project').innerHTML=`${icon('folder')}<span title="${esc(s.id)}">${esc(s.id==='demo'&&!sim?'组长控制台':s.title)}</span>${sim?'<em>模拟</em>':''}`;
   const total=Object.values(issueList(s)).reduce((sum,items)=>sum+items.length,0);
   $('toolbar').innerHTML=`<span id="live"><span class="light"></span>服务在线</span>
-    ${location.hash==='#monitor'?button('workgroup','工作组','chat'):button('monitor','团队监视','history')}
-    ${button('pause',s.paused?'恢复派发':'暂停派发',s.paused?'play':'pause','',s.paused?'warn':'')}
-    <button data-act="issues">${icon('inbox')}未决事项<span class="num ${total?'attention':''}">${total}</span></button>
-    ${button('diagnose','连接诊断','signal')}
+    ${s.line.ended==null?`${s.line.empty?'':button('pause',s.paused?'恢复派发':'暂停派发',s.paused?'play':'pause','',s.paused?'warn':'')}
+    ${s.line.empty?'':`<button data-act="issues">${icon('inbox')}未决事项<span class="num ${total?'attention':''}">${total}</span></button>`}
+    ${button('diagnose','连接诊断','signal')}`:''}
     <span class="leader">${avatar('leader',true)}组长</span>${mini('logout','退出控制台','logout')}`;
 }
 
@@ -104,11 +103,10 @@ function memberCard(m,s) {
   return `<article class="member ${held?'locked':''}">
     <div class="row">${avatar(id)}
       <div class="grow"><h3>${pretty(id)} ${m.busy?'<em>忙碌</em>':''}</h3>
-        <small>${esc(m.capabilities.label)}</small>
+
       </div>
       <span class="count" title="待收件数">${icon('inbox')} ${m.counts.queued||0}</span>
     </div>
-    <div class="model">${m.target_model?'目标 '+esc(m.target_model)+' · ':''}实际模型 <span>${esc(m.actual_model)}</span></div>
     <div class="availability">
       <span class="light ${held||warn?'amber':canRead?'':'gray'}"></span>
       <span>${held?'已接管':bindingState(m,s.now)}</span><small data-seen="${m.last_seen||''}" title="${date(m.last_seen)}">${relative(s.now,m.last_seen)}</small>
@@ -124,10 +122,10 @@ function memberCard(m,s) {
       ${button(held?'resume':'hold',held?'恢复':'接管',held?'play':'pause',id,'small')}
       ${held?'':direct?button('toggleWake',direct.auto?'暂停唤醒':'开启唤醒',direct.auto?'pause':'play',id,'small'):
         m.binding_id && !m.capabilities.simulation?button('entry','本轮收件','copy',id,'small'):
-        m.binding_id?button('prompt','收件提示','copy',id,'small'):button('pair','配对','link',id,'small')}
+        m.binding_id?button('prompt','收件提示','copy',id,'small'):canLink?button('linkNative','连接原聊天','link',id,'small'):button('pair','配对','link',id,'small')}
       ${mini('member',label(id)+' 接入管理','more',id)}
     </div>
-    ${!held&&!direct&&canLink?button('linkNative','连接原聊天','link',id,'linkRow offerLink'):''}
+    ${!held&&!direct&&canLink&&m.binding_id?button('linkNative','连接原聊天','link',id,'linkRow offerLink'):''}
   </article>`;
 }
 
@@ -136,16 +134,12 @@ export function updateSeen(now) {
 }
 
 export function renderSide(s,selected) {
-  const proposals=s.link_requests||[];
-  $('proposals').hidden=!proposals.length;
-  $('proposals').innerHTML=proposals.map(p=>`<article class="invitation">
-    <strong>确认原聊天</strong>
-    <p>核对会话 ID 尾号后再连线。确认后会单独检查自动通知能力。</p>
-    ${p.targets.map(t=>`<div class="titleLine"><span>${pretty(t.agent_id)}</span><code>…${esc(t.suffix)}</code></div>`).join('')}
-    <div class="row">${button('approveLink','确认连线','link',p.id,'primary small')}${button('declineLink','忽略','',p.id,'small')}</div>
-    </article>`).join('');
-  $('teamCount').textContent=s.members.length;
-  $('members').innerHTML=s.members.map(m=>memberCard(m,s)).join('');
+  const closed=s.line.ended!=null;
+  $('members').hidden=closed||s.line.empty;
+  $('members').innerHTML=closed||s.line.empty?'':s.members.map(m=>memberCard(m,s)).join('');
+  $('taskHeading').hidden=s.line.empty || (closed&&!s.tasks.length);
+  $('tasks').hidden=$('taskHeading').hidden;
+  $('newTask').hidden=closed;
   const entries=[];
   function addTasks(parent) {
     s.tasks.filter(t=>t.parent_id===parent).reverse().forEach(t=>{
@@ -161,79 +155,112 @@ export function renderSide(s,selected) {
   $('tasks').innerHTML=`<button class="allItem ${selected?'':'current'}" data-act="task" data-id="">
     ${icon('chat')} 全部讨论 <span class="grow"></span>${s.messages.length}</button>`+
     (entries.join('')||'<p class="muted hint">暂无任务。新建任务后，可按任务查看讨论和验证结果。</p>')+
-    (s.messages.length?button('sample','用均值函数示例开始','plus','','linkRow'):'');
+    (!s.line.empty && !closed && !s.line.linked.length && (!s.tasks.length || s.members.some(m=>m.capabilities.simulation))?button('sample','用均值函数示例开始','plus','','linkRow'):'');
 }
 
 const types={task:'任务',revision:'新版本',response:'任务回应',result:'提交成果',review:'复核',
   cancel:'取消',close:'关闭',finding:'发现',decision:'已授权',disagreement:'分歧'};
-function message(s,m,map) {
-  const quote = m.reply_to ? s.messages.find(q=>q.id===m.reply_to) : null;
-  const records=map.get(m.id)||[];
-  const task = s.tasks.find(t=>t.id===m.task_id);
-  const canReply=(!task || (!done(task)&&task.version===m.version)) && (!m.expires||m.expires>s.now);
-  const audience=m.audience==='all'?'':`<span class="audience">${icon('arrow')} ${pretty(m.audience)} · 组长可见</span>`;
+function message(s,m,records,all,task,selected) {
+  const quote=all.get(m.reply_to);
+  const closed=s.line.ended!=null;
+  const canReply=!closed && (!task || (!done(task)&&task.version===m.version)) && (!m.expires||m.expires>s.now);
+  const audience=`<span class="audience">${icon('arrow')} ${pretty(m.audience)}</span>`;
   const states=records.map(d=>`<span class="receipt ${d.state}" title="${esc(d.note||date(d.acked_at||d.claimed_at||m.sent_at))}">
     ${d.state==='acked'?icon('check2'):d.state==='claimed'?icon('check'):icon('clock')}
-    ${records.length>1?pretty(d.recipient)+' ':''}${receipts[d.state]}</span>`).join('');
-  return `<article class="message ${m.kind}" data-message="${m.id}">${avatar(m.sender)}
+    ${records.length>1?pretty(d.recipient)+' ':''}${closed&&d.state==='queued'?'未送达':receipts[d.state]}</span>`).join('');
+  return `<article class="message ${m.kind}" data-message="${m.id}" tabindex="-1">${avatar(m.sender)}
     <div class="grow"><div class="msgHead"><b>${pretty(m.sender)}</b>${audience}
       ${types[m.kind]?`<em>${types[m.kind]}</em>`:''}${m.version?`<small>v${m.version}</small>`:''}
       <time title="${date(m.sent_at)} · ${m.id}">${time(m.sent_at)}</time></div>
-      ${quote?`<blockquote>${pretty(quote.sender)} · ${esc(quote.body)}</blockquote>`:''}
+      ${task&&!selected?button('task',task.title,'list',task.id,'contextTask'):''}
+      ${quote?`<button type="button" class="quoted" data-act="jump" data-id="${quote.id}" title="跳到原消息">${icon('reply')} <span>${pretty(quote.sender)} · ${esc(quote.body)}</span></button>`:''}
       <p>${esc(m.body)}</p>
-      <div class="receipts">${states||'<small>组长可见</small>'}
+      <div class="receipts">${states?`<button class="details" data-act="delivery" data-id="${m.id}" title="查看投递详情">${states}</button>`:'<small>组长可见</small>'}
         ${canReply?button('reply','回复','reply',m.id,'replyBtn'):''}</div>
     </div>
   </article>`;
 }
 
-export function renderFeed(s,selected,filter,scroll=false) {
+function empty(s,filter,query) {
+  if(query||filter!=='all') return '<div class="empty"><h2>没有匹配的消息</h2><p>试试其他关键词或筛选条件。</p></div>';
+  const fresh=s.line.empty;
+  const title=fresh?'新建一条连线':s.line.ended!=null?'这条连线没有消息':s.line.linked.length===2?'两端已连接':'等待聊天接入';
+  const note=fresh?'使用插件发起配对，或新建连线后填写两端的会话 ID。':
+    s.line.ended!=null?'这条记录已解绑。':s.line.linked.length===2?'可以在这里发送消息，或从任一原聊天开始交流。':
+    '在原聊天用插件发起连线，也可以在成员栏填写会话 ID。';
+  return `<section class="empty"><div class="diagram"><span>C</span>${icon('chat')}<span>A</span></div>
+    <h2>${title}</h2><p>${note}</p>
+    ${fresh?button('newLine','新建连线','plus','','primary'):''}
+    ${s.link_requests.length?button('connections','查看连线申请','inbox','','small'):''}
+    ${fresh&&!s.lines.length?button('sample','用均值函数示例开始','','','linkRow'):''}</section>`;
+}
+
+let firstId, queueKey;
+export function renderFeed(s,selected,filter,scroll=false,focus='') {
   const task=s.tasks.find(t=>t.id===selected);
-  $('room').textContent=task?.title || '团队讨论';
+  $('room').textContent=task?.title || (s.line.empty?'团队讨论':s.line.name);
+  $('room').title=$('room').textContent;
+  $('backToLine').hidden=!selected;
+  const query=$('findMessage').value.trim().toLowerCase();
   // The parent view must still alert the leader to requests made in a child task.
   const family=taskFamily(s.tasks,selected);
   const finished=new Set(s.tasks.filter(done).map(t=>t.id));
   const queued=new Set(s.messages.filter(m=>(!selected||family.has(m.task_id))&&!finished.has(m.task_id)).map(m=>m.id));
   const cutoff=new Map(s.members.map(m=>[m.agent_id,m.native?.after_position??0]));
   const recipients=new Set(s.deliveries.filter(d=>d.state==='queued'&&queued.has(d.message_id)&&d.position>cutoff.get(d.recipient)).map(d=>d.recipient));
-  const manual=s.members.filter(m=>recipients.has(m.agent_id) && !m.capabilities.simulation &&
+  const manual=s.line.ended!=null?[]:s.members.filter(m=>recipients.has(m.agent_id) && !m.capabilities.simulation &&
     !wakeInfo(m).ready && !wakeInfo(m).checking && !m.counts.uncertain &&
     !m.entry_pending && !m.busy && m.control==='team');
   const hint=$('manual');
   hint.hidden=!manual.length||!!s.paused;
+  if (hint.hidden) hint.replaceChildren();
   if (!hint.hidden) {
-    const buttons=manual.map(m=>button(m.native?'prompt':m.binding_id?'entry':'pair',label(m.agent_id)+(m.native?' · 收件提示':m.binding_id?' · 本轮收件':' · 先配对'),m.binding_id?'copy':'link',m.agent_id,'small')).join('');
+    const buttons=manual.map(m=>button(m.native?'prompt':m.binding_id?'entry':'linkNative',label(m.agent_id)+(m.native?' · 收件提示':m.binding_id?' · 本轮收件':' · 先配对'),m.binding_id?'copy':'link',m.agent_id,'small')).join('');
     hint.innerHTML=`<strong>已入队 · 原聊天不会自动开始</strong>
       <p>${selected && family.size>1?'含下级委派。':''}等上一轮结束，分别复制下方指令，粘到对应的原聊天并发送。</p><div class="row">${buttons}</div>`;
   }
-  const feed=$('feed'), atBottom=feed.scrollHeight-feed.scrollTop-feed.clientHeight < 40;
-  const groups=new Map(), delivery=new Map();
+
+  const feed=$('feed'), atBottom=feed.scrollHeight-feed.scrollTop-feed.clientHeight<45;
+  const list=s.messages.filter(m=>{
+    if(selected && selected!==m.task_id) return false;
+    if(filter==='public' && m.audience!=='all') return false;
+    if(filter==='direct' && m.audience==='all') return false;
+    if(filter==='knowledge' && (m.audience!=='all' || !['decision','finding','disagreement','revision','result','review'].includes(m.kind))) return false;
+    return !query||[m.body,label(m.sender),label(m.audience),m.id].some(t=>t.toLowerCase().includes(query));
+  });
+  $('matches').textContent=list.length+' 条';
+  const key=JSON.stringify([s.line.id,selected,filter,query]);
+  const previous=feed.scrollHeight-feed.scrollTop;
+  let from=Math.max(list.length-80,0);
+  if(queueKey===key && !scroll && firstId) from=Math.max(list.findIndex(m=>m.id===firstId),0);
+  if(focus==='more') from=Math.max(from-80,0);
+  else if(focus) from=Math.max(list.findIndex(m=>m.id===focus)-12,0);
+  firstId=list[from]?.id;
+  queueKey=key;
+  const all=new Map(s.messages.map(m=>[m.id,m])), delivery=new Map();
+  const tasks=new Map(s.tasks.map(t=>[t.id,t]));
   for (const d of s.deliveries) {
     if (!delivery.has(d.message_id)) delivery.set(d.message_id,[]);
     delivery.get(d.message_id).push(d);
   }
-  for (const m of s.messages) {
-    if (selected && selected!==m.task_id) continue;
-    if (filter==='public' && m.audience!=='all') continue;
-    if (filter==='direct' && m.audience==='all') continue;
-    if (filter==='knowledge' && (m.audience!=='all' || !['decision','finding','disagreement','revision','result','review'].includes(m.kind))) continue;
-    if (!groups.has(m.task_id)) groups.set(m.task_id,[]);
-    groups.get(m.task_id).push(m);
-  }
-  feed.innerHTML=Array.from(groups).sort((a,b)=>a[1].at(-1).seq-b[1].at(-1).seq).map(([key,items])=>{
-    const linked=s.tasks.find(t=>t.id===key);
-    const heading=!selected?`<button class="thread" data-act="task" data-id="${key||''}">
-      ${icon(key?'list':'chat')}<b>${esc(linked?.title||'自由讨论')}</b>${key?badge(linked):''}${icon('chevron')}</button>`:'';
-    return heading+items.map(m=>message(s,m,delivery)).join('');
-  }).join('');
-  if (!groups.size) {
-    const fresh=!s.tasks.length && filter==='all';
-    feed.innerHTML=`<section class="empty"><div class="diagram"><span>C</span>${icon('chat')}<span>A</span></div>
-      <h2>${fresh?'发布第一个协作任务':'这里还没有消息'}</h2>
-      <p>${fresh?'指定执行者和复核者，写下可验证的验收条件。<br>未接入时任务会留在队列，等待目标窗口领取。':'可切换筛选条件，或在下方发起讨论。'}</p>
-      ${fresh?button('sample','用均值函数示例开始','plus','','primary'):''}</section>`;
-  }
-  if (scroll||atBottom) feed.scrollTop=feed.scrollHeight;
+  let day='';
+  const items=list.slice(from).map(m=>{
+    const now=new Date(m.sent_at*1000).toLocaleDateString('zh-CN',{year:'numeric',month:'long',day:'numeric'});
+    const heading=day!==now?`<div class="day">${now}</div>`:'';
+    day=now;
+    return heading+message(s,m,delivery.get(m.id)||[],all,tasks.get(m.task_id),selected);
+  });
+  const html=(from?button('more','查看更早的消息（'+from+'）','history','','older small'):'')+items.join('');
+  if(!list.length) feed.innerHTML=empty(s,filter,query);
+  else feed.innerHTML=html;
+  if(focus==='more') feed.scrollTop=feed.scrollHeight-previous;
+  else if(focus){
+    const match=feed.querySelector('[data-message="'+focus+'"]');
+    match?.scrollIntoView({block:'center'});
+    match?.classList.add('highlight');
+    match?.focus({preventScroll:true});
+  } else if(scroll||atBottom) feed.scrollTop=feed.scrollHeight;
+  $('jumpLatest').hidden=feed.scrollHeight-feed.scrollTop-feed.clientHeight<95;
 }
 
 function missingReview(s,t,r) {
@@ -268,39 +295,31 @@ export function evidence(s,t) {
 
 export function renderDetail(s,selected) {
   const t=s.tasks.find(t=>t.id===selected);
-  const open=s.tasks.filter(t=>!done(t));
   if (!t) {
-    const count=x=>s.deliveries.filter(d=>d.state===x).length;
-    const total=s.tasks.filter(t=>t.state==='completed').length;
-    $('right').innerHTML=`<h2>工作组概况</h2>
-      <div class="stats"><div><strong>${count('queued')}</strong>已入队</div><div><strong>${count('claimed')}</strong>已领取</div>
-      <div><strong>${total}</strong>已完成任务</div></div>
-      <section><h3>待处理任务 <span class="num">${open.length}</span></h3>
-      ${open.slice(-5).map(x=>button('task',x.title,'list',x.id,'linkRow')).join('')||'<p class="muted">暂无待处理任务</p>'}</section>
-      <section><h3>成员如何收件</h3><p class="muted">默认等待原会话主动领取。只把配对和收件指令粘贴到指定窗口。没有回执时，不会自动重发。</p>
-      ${s.members.map(m=>button('prompt',label(m.agent_id)+' · 复制收件提示','copy',m.agent_id,'linkRow')).join('')}</section>
-      <section><h3>可见范围</h3><p class="muted">全组讨论对项目成员公开。定向消息仅发送者、接收者和组长可见。原生私聊由你决定是否公开。</p>
-      ${button('diagnose','查看接入能力','signal','','linkRow')}</section>`;
+    $('detail').innerHTML='';
+    $('detail').hidden=true;
     return;
   }
+  $('detail').hidden=false;
   const passed=s.results.some(r=>r.task_id===t.id&&r.version===t.version&&s.reviews.some(v=>v.result_id===r.id&&v.verdict==='pass'));
   const actor=s.members.find(m=>m.agent_id===t.assignee);
   const held=actor.control!=='team';
+  const readonly=s.line.ended!=null;
   const anyJobs=s.jobs.filter(j=>j.task_id===t.id);
-  $('right').innerHTML=`<div class="titleLine"><h2>任务详情</h2>${mini('task','回到概况','x')}</div>
+  $('detail').innerHTML=`<div class="titleLine"><h2>任务详情</h2>${mini('task','回到概况','x')}</div>
     <div class="taskHeading">${badge(t)}<code>${t.id}</code>${button('versions','v'+t.version,'history',t.id,'small')}</div>
     <h2 class="bigTitle">${esc(t.title)}</h2><p class="description">${esc(t.instruction)}</p>
     ${t.parent_id?button('task','父任务 '+t.parent_id,'branch',t.parent_id,'linkRow'):''}
     <div class="personLine"><span>执行</span>${avatar(t.assignee,true)}${pretty(t.assignee)}
-      <span class="grow"></span>${button(held?'resume':'hold',held?'恢复':'接管',held?'play':'pause',t.assignee,'small')}</div>
+      <span class="grow"></span>${readonly?'':button(held?'resume':'hold',held?'恢复':'接管',held?'play':'pause',t.assignee,'small')}</div>
     <div class="personLine"><span>复核</span>${avatar(t.reviewer,true)}${pretty(t.reviewer)}</div>
     ${t.reason?`<p class="${t.state==='blocked'?'warning':'note'}">${esc(t.reason)}</p>`:''}
-    <section><div class="titleLine"><h3>验收条件</h3>${done(t)?'':mini('revise','修改验收条件','edit',t.id)}</div>
+    <section><div class="titleLine"><h3>验收条件</h3>${readonly||done(t)?'':mini('revise','修改验收条件','edit',t.id)}</div>
       <ol>${t.acceptance.map(c=>`<li>${esc(c)}</li>`).join('')}</ol>
       <small>返工 ${t.reworks} / ${t.budget}${t.deadline?' · 截止 '+date(t.deadline):''}</small></section>
     <section><h3>成果与复核</h3>${evidence(s,t)}</section>
     ${anyJobs.length?`<section><h3>外部作业</h3>${anyJobs.map(j=>`<p>${esc(j.id)} · ${jobs[j.state]}<br>${esc(j.ref)}</p>`).join('')}</section>`:''}
-    ${done(t)?'':`<div class="taskActions">
+    ${readonly||done(t)?'':`<div class="taskActions">
        ${button('reassign','改派','',t.id)}${button('cancel','取消任务','',t.id,'dangerText')}
        ${['blocked','review'].includes(t.state)?button('return','退回','',t.id):''}
        ${passed&&t.state==='review'?button('close','关闭任务','check',t.id,'primary'):''}</div>`}`;

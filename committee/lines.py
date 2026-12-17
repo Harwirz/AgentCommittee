@@ -1,0 +1,481 @@
+"""Route authenticated native endpoints to independent one-to-one conversations."""
+
+import hmac
+import json
+import re
+import secrets
+import threading
+
+from pydantic import Field
+
+from . import adapters, binding, history, native
+from .authority import OWNER, require_chair
+from .config import Label
+from .contracts import Command, DecideLink, Key
+from .core import ADMIN, Team
+from .errors import require
+from .notification import claim_permit
+from .store import digest, encode
+
+
+class Create(Command):
+    name: Label
+    endpoints: dict[Key, Label] | None = None
+    auto: bool = True
+
+
+class Change(Command):
+    version: int = Field(ge=1)
+
+
+class Rename(Change):
+    name: Label
+
+
+class Archive(Change):
+    archived: bool
+
+
+class Confirm(Change):
+    confirm: Key
+
+
+class Decision(DecideLink):
+    name: Label | None = None
+
+
+ACTIONS = {
+    "create_line": Create,
+    "rename_line": Rename,
+    "archive_line": Archive,
+    "end_line": Confirm,
+    "delete_line": Confirm,
+    "decide_link": Decision,
+}
+
+
+def current(db):
+    slot = dict(db.execute("SELECT * FROM line_slot").fetchone())
+    seats = db.execute(
+        """SELECT id,binding_id,code_hash,control FROM members
+           WHERE binding_id IS NOT NULL OR code_hash IS NOT NULL OR control<>'team'"""
+    ).fetchall()
+    count, last = db.execute("SELECT count(*),max(sent_at) FROM messages").fetchone()
+    tasks = db.execute("SELECT count(*) FROM tasks").fetchone()[0]
+    used = bool(
+        slot["name"]
+        or seats
+        or count
+        or tasks
+        or db.execute("SELECT 1 FROM timeline LIMIT 1").fetchone()
+    )
+    return {
+        "id": slot["id"],
+        "version": slot["version"],
+        "name": slot["name"] or "连线 · " + history.stamp(slot["created"]),
+        "created": slot["created"],
+        "last": last or slot["created"],
+        "ended": None,
+        "archived": False,
+        "message_count": count,
+        "task_count": tasks,
+        "source": "line",
+        "bound": [s["id"] for s in seats if s["binding_id"]],
+        "linked": [s[0] for s in db.execute("SELECT agent_id FROM native_links")],
+        "empty": not used,
+        "detached": bool(slot["detached"]),
+    }
+
+
+def histories(db):
+    for row in db.execute("SELECT " + history.SUMMARY + " FROM line_history"):
+        yield {
+            **dict(row),
+            "archived": bool(row["archived"]),
+            "last": row["ended"],
+            "bound": [],
+            "linked": [],
+            "empty": False,
+        }
+
+
+def content(db, line_id):
+    row = db.execute("SELECT record FROM line_history WHERE id=?", (line_id,)).fetchone()
+    require(row, "line", "这条连线不存在或已删除", 404)
+    return json.loads(row[0])
+
+
+class Lines:
+    """The launcher holds the project lock. Only this directory can assign seats.
+
+    One normal Team database per simultaneously active pair. The primary store
+    owns browser access and the shared invitation inbox. Finished records stay
+    in the same store, outside the live domain. No user text becomes a path.
+    """
+
+    def __init__(self, primary):
+        self.primary = primary
+        self.service_id = primary.service_id
+        self.settings = primary.settings
+        self.clock = primary.clock
+        path = primary.store.path
+        self.folder = path.with_name(path.name + ".lines")
+        self.lock = threading.RLock()
+        self.teams = (primary,)
+        history.migrate(primary)
+        if self.folder.exists():
+            self._safe_folder()
+            for file in sorted(self.folder.iterdir()):
+                if re.fullmatch(r"[0-9a-f]{24}\.sqlite3", file.name):
+                    require(not file.is_symlink() and file.is_file(), "line", "连线数据文件异常")
+                    self._add(file)
+        self._check_owners()
+
+    def _safe_folder(self):
+        require(
+            not self.folder.is_symlink()
+            and self.folder.resolve() == self.folder.parent.resolve() / self.folder.name,
+            "line",
+            "连线目录异常",
+        )
+
+    def _add(self, file):
+        secret = hmac.digest(self.primary._secret, ("slot/" + file.stem).encode(), "sha256")
+        team = Team(file, self.settings, clock=self.clock, secret=secret)
+        team.service_id = self.service_id
+        self.teams = (*self.teams, team)
+        return team
+
+    def _check_owners(self):
+        # Refuse ambiguous routes on restart, including temporarily disconnected seats.
+        for team in self.teams:
+            with team.store.transaction(write=False) as db:
+                rows = db.execute("""SELECT n.*,m.adapter FROM native_links n JOIN members m
+                                     ON m.id=n.agent_id""").fetchall()
+            for row in rows:
+                target = native.open_target(team, row, row["adapter"])
+                self._available(team, target)
+
+    def _indexed(self):
+        entries = {}
+        for team in self.teams:
+            with team.store.transaction(write=False) as db:
+                for line in (current(db), *histories(db)):
+                    require(line["id"] not in entries, "line", "连线编号冲突")
+                    entries[line["id"]] = (team, line)
+        return entries
+
+    def _new(self, entries):
+        for team, line in entries.values():
+            if line["empty"]:
+                return team, line
+        self._safe_folder()
+        self.folder.mkdir(exist_ok=True)
+        file = self.folder / (secrets.token_hex(12) + ".sqlite3")
+        file.touch(exist_ok=False)
+        team = self._add(file)
+        with team.store.transaction(write=False) as db:
+            return team, current(db)
+
+    def _lookup(self, entries, line_id):
+        if line_id is None:
+            return next(iter(entries.values()))
+        require(isinstance(line_id, str) and line_id in entries, "line", "这条连线不存在或已删除", 404)
+        return entries[line_id]
+
+    def state(self, line_id=None):
+        with self.lock:
+            entries = self._indexed()
+            lines = [entry for _, entry in entries.values() if not entry["empty"]]
+            lines.sort(
+                key=lambda entry: (entry["archived"], entry["ended"] is not None, -entry["last"])
+            )
+            if line_id == "auto":
+                line_id = next((entry["id"] for entry in lines if not entry["archived"]), None)
+            team, line = self._lookup(entries, line_id)
+            if line["ended"] is None:
+                view = team.state()
+            else:
+                with team.store.transaction(write=False) as db:
+                    view = {
+                        **content(db, line["id"]),
+                        "id": self.settings.project_id,
+                        "title": self.settings.title,
+                        "now": self.clock(),
+                        "service_id": self.service_id,
+                        "revision": line["version"],
+                        "paused": False,
+                        "limits": {},
+                    }
+            # Show pending proposals from the global inbox, not another conversation's data.
+            with self.primary.store.transaction(write=False) as db:
+                proposals = native.proposals(self.primary, db, self.clock())
+            return {**view, "lines": lines, "line": line, "link_requests": proposals}
+
+    def export(self, line_id):
+        with self.lock:
+            team, line = self._lookup(self._indexed(), line_id)
+            require(not line["empty"], "line", "尚未创建连线")
+            with team.store.transaction(write=False) as db:
+                record = history.capture(team, db) if line["ended"] is None else content(db, line_id)
+            return {
+                "format": "committee.line.v1",
+                "project_id": self.settings.project_id,
+                "line": line,
+                "exported": self.clock(),
+                **record,
+            }
+
+    def revision(self):
+        return sum(team.store.revision() for team in self.teams)
+
+    def maintain(self):
+        for team in self.teams:
+            team.maintain()
+
+    def claim(self, data, proof):
+        team, _ = self._find("binding_id", data.get("binding_id"))
+        return claim_permit(team, data, proof)
+
+    def _find(self, field, value):
+        # Field names come only from internal call sites. The destination Team
+        # authenticates again inside the actual operation (including long polls).
+        found = None
+        if isinstance(value, str):
+            for team in self.teams:
+                key = native.fingerprint(team, value) if field == "target_hash" else value
+                with team.store.transaction(write=False) as db:
+                    row = db.execute(
+                        f"SELECT line_slot.id FROM line_slot,members WHERE members.{field}=?", (key,)
+                    ).fetchone()
+                if row:
+                    require(found is None, "duplicate", "原聊天已在另一条连线中")
+                    found = team, row[0]
+        return found or (self.primary, None)
+
+    def _available(self, team, address):
+        owner, line_id = self._find("target_hash", address)
+        require(not line_id or owner is team, "duplicate", "原聊天已在另一条连线中，请先解绑原连线")
+
+    def _resolve(self, addresses):
+        owners = {self._find("target_hash", target) for _, target in addresses}
+        owners.discard((self.primary, None))
+        require(len(owners) <= 1, "duplicate", "两段聊天已分属不同的连线")
+        if not owners:
+            return [
+                {"agent_id": name, "conversation_id": target, "line_id": None}
+                for name, target in addresses
+            ], False
+        team, line_id = owners.pop()
+        with team.store.transaction(write=False) as db:
+            targets, complete = native.describe(team, db, addresses)
+            for item in targets:
+                item["line_id"] = line_id
+                row = binding.member(db, item["agent_id"])
+                require(
+                    not row["target_hash"]
+                    or row["target_hash"] == native.fingerprint(team, item["conversation_id"]),
+                    "linked",
+                    "这条连线已有另一段聊天，请先解绑",
+                )
+            return targets, complete
+
+    def call(self, action, params, *, identity=None):
+        with self.lock:
+            if action == "connect":
+                return native.connect(self.primary, identity, params, resolve=self._resolve)
+            if action == "pair" or params.get("ticket") not in (None, native.NATIVE):
+                code = action == "pair"
+                proof = params.get("code" if code else "ticket")
+                team, line_id = self._find(
+                    "code_hash" if code else "ticket_hash",
+                    digest(proof) if isinstance(proof, str) else None,
+                )
+            elif identity:
+                team, line_id = self._find("target_hash", identity.target)
+                require(line_id, "native_identity", "当前原生聊天未连接，请在组长页核对连线", 403)
+            else:
+                team, line_id = self.primary, None
+            if action == "disconnect":
+                return team.call(action, params, identity=identity)
+        # Never hold the directory lock during a member's bounded long poll.
+        return team.call(action, params, identity=identity, expected_line=line_id)
+
+    def admin(self, action, params, *, operator=OWNER):
+        require(isinstance(params, dict), "invalid", "无效的连线参数", 422)
+        fields = dict(params)
+        line_id = fields.pop("line_id", None)
+        with self.lock:
+            entries = self._indexed()
+            if action in ACTIONS:
+                return self._manage(entries, action, fields, line_id, operator)
+            team, line = self._lookup(entries, line_id)
+            require(line["ended"] is None, "closed", "已解绑的连线仅供查阅")
+            if line_id is None:
+                require(
+                    not any(
+                        not entry["empty"] and entry["ended"] is None and slot is not team
+                        for slot, entry in entries.values()
+                    ),
+                    "choice",
+                    "有多条连线，请在控制台指定操作对象",
+                )
+            if action in {"link_native", "issue_pair", "probe", "unbind"}:
+                rid, data = team._validate(ADMIN, action, fields)
+                require(action == "unbind" or not line["detached"], "detached", "请先解绑整条连线")
+                if action == "link_native":
+                    with team.store.transaction(write=False) as db:
+                        actor = binding.member(db, data["agent_id"])
+                    self._available(team, adapters.address(actor["adapter"], data["conversation_id"]))
+                elif action == "unbind":
+                    # Older single-seat M0 clients only. Never silently unbind a peer.
+                    if line["bound"] != [data["agent_id"]]:
+                        return team.admin(action, fields, operator=operator)
+                    return self._manage(
+                        entries,
+                        "end_line",
+                        {
+                            "request_id": rid,
+                            "project_id": self.settings.project_id,
+                            "version": line["version"],
+                            "confirm": line["id"],
+                        },
+                        line["id"],
+                        operator,
+                    )
+                else:
+                    require(
+                        data["agent_id"] not in line["bound"],
+                        "linked",
+                        "已配对，切换聊天请先解绑整条连线",
+                    )
+            return team.admin(action, fields, operator=operator)
+
+    def _manage(self, entries, action, fields, line_id, operator):
+        rid, data = self.primary._validate(ACTIONS, action, fields)
+        now = self.clock()
+        require_chair(operator, project=self.settings.project_id, action=action, task=None, now=now)
+        fingerprint = digest(encode([action, line_id, data]))
+        for slot in self.teams:
+            with slot.store.transaction(write=False) as db:
+                retry = db.execute("SELECT * FROM line_receipts WHERE request_id=?", (rid,)).fetchone()
+            if retry:
+                require(retry["digest"] == fingerprint, "request_conflict", "请求号已用于其他操作")
+                return json.loads(retry["result"])
+
+        decision = action == "decide_link"
+        decline = decision and not data["approve"]
+        create = action == "create_line" or (decision and not decline and line_id == "new")
+        if create:
+            require(line_id in (None, "new"), "choice", "新连线不能覆盖已有连线")
+            if decision:
+                # A missing/expired invitation must not allocate a database.
+                with self.primary.store.transaction(write=False) as db:
+                    require(
+                        db.execute(
+                            "SELECT 1 FROM link_requests WHERE id=? AND expires>?",
+                            (data["proposal"], now),
+                        ).fetchone(),
+                        "proposal",
+                        "申请已失效",
+                    )
+            team, line = self._new(entries)  # no occupied slot is ever reused
+        else:
+            require(decision or line_id, "line", "请选择连线")
+            team, line = self._lookup(entries, None if decline else line_id)
+        with team.store.transaction() as db:
+            if create:
+                name = data.get("name")
+                if not name:
+                    base = "连线 · " + history.stamp(now)
+                    used = {entry["name"] for _, entry in entries.values() if not entry["empty"]}
+                    name = base
+                    suffix = 2
+                    while name in used:
+                        name = f"{base} ({suffix})"
+                        suffix += 1
+                db.execute("UPDATE line_slot SET name=?,created=?", (name, now))
+                if data.get("endpoints") is not None:
+                    self._pair(team, db, data["endpoints"], data["auto"], now)
+            if decision:
+                self._decide(team, db, line, data, now)
+            elif not create:
+                self._edit(team, db, line, action, data, now)
+            result = {"line_id": line["id"]} if not decline else {}
+            if decision:
+                result["approved"] = data["approve"]
+            db.execute("INSERT INTO line_receipts VALUES(?,?,?)", (rid, fingerprint, encode(result)))
+            team.store.changed(db)
+            return result
+
+    def _pair(self, team, db, endpoints, auto, now):
+        require(len(endpoints) == 2, "choice", "请填写两端原聊天 ID，或留空后用插件配对")
+        addresses = []
+        for name, raw in endpoints.items():
+            member = binding.member(db, name)
+            target = adapters.address(member["adapter"], raw)
+            self._available(team, target)
+            addresses.append((name, target))
+        targets, _ = native.describe(team, db, addresses)
+        native.approve(team, db, now, targets, auto)
+
+    def _decide(self, team, db, line, data, now):
+        # SQLite commits the inbox consumption and both seat changes together,
+        # including when the operator chose a different database.
+        if team is self.primary:
+            table = "main.link_requests"
+        else:
+            db.execute("ATTACH DATABASE ? AS directory", (str(self.primary.store.path),))
+            table = "directory.link_requests"
+        row = db.execute(
+            f"SELECT * FROM {table} WHERE id=? AND expires>?", (data["proposal"], now)
+        ).fetchone()
+        require(row, "proposal", "连线申请已过期或处理过")
+        if data["approve"]:
+            require(line["ended"] is None, "closed", "已解绑的连线不可再次配对")
+            require(not line["detached"], "detached", "请先解绑整条连线")
+            targets = native._request_targets(self.primary, row)
+            for target in targets:
+                self._available(team, target["conversation_id"])
+            if "line_id" not in targets[0]:
+                require(team is self.primary, "stale", "请重新发起连线")
+            elif targets[0]["line_id"]:
+                require(targets[0]["line_id"] == line["id"], "stale", "原连线已变，请重新发起")
+            else:
+                # Previously unbound chats can only occupy explicitly selected,
+                # vacant seats. No identity can replace an existing participant.
+                require(
+                    all(t["agent_id"] not in line["bound"] for t in targets),
+                    "linked",
+                    "所选连线已有成员，请新建连线或选择空位",
+                )
+                targets, _ = native.describe(
+                    team, db, [(t["agent_id"], t["conversation_id"]) for t in targets]
+                )
+            native.approve(team, db, now, targets, data["auto"])
+        db.execute(f"DELETE FROM {table} WHERE id=?", (data["proposal"],))
+
+    @staticmethod
+    def _edit(team, db, line, action, data, now):
+        require(not line["empty"], "line", "请先创建连线")
+        require(line["version"] == data["version"], "stale", "连线已变，请刷新后核对")
+        line_id = line["id"]
+        if action in ("delete_line", "end_line"):
+            require(data["confirm"] == line_id, "confirm", "请再次确认所选连线")
+        if action == "rename_line":
+            table = "line_slot" if line["ended"] is None else "line_history"
+            db.execute(
+                f"UPDATE {table} SET name=?,version=version+1 WHERE id=?", (data["name"], line_id)
+            )
+        elif action == "end_line":
+            require(line["ended"] is None, "closed", "连线已解绑")
+            history.finish(team, db, line, now)
+        else:
+            require(line["ended"] is not None, "live", "请先解绑整条连线")
+            if action == "archive_line":
+                db.execute(
+                    "UPDATE line_history SET archived=?,version=version+1 WHERE id=?",
+                    (data["archived"], line_id),
+                )
+            elif action == "delete_line":
+                db.execute("DELETE FROM line_history WHERE id=?", (line_id,))

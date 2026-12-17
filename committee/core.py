@@ -57,9 +57,13 @@ class Team:
                 now=now,
             )
             self._expire(db, now)
-            code = binding.pairing_code(self._secret, self.settings.project_id, rid)
+            # The same client request ID may be used again on a new line.
+            # A retired pair's manual proofs must never become valid again.
+            line = db.execute("SELECT id FROM line_slot").fetchone()[0]
+            scoped_id = line + "/" + rid
+            code = binding.pairing_code(self._secret, self.settings.project_id, scoped_id)
             if action == "issue_entry":
-                ticket = handoff.entry_ticket(self._secret, self.settings.project_id, rid)
+                ticket = handoff.entry_ticket(self._secret, self.settings.project_id, scoped_id)
 
             def execute():
                 if action in native.ACTIONS:
@@ -96,7 +100,7 @@ class Team:
                 return {**result, "code": code}
             return result
 
-    def call(self, action, params, *, identity=None):
+    def call(self, action, params, *, identity=None, expected_line=None):
         if action == "connect":
             return native.connect(self, identity, params)
         if action == "disconnect":
@@ -111,6 +115,12 @@ class Team:
         while True:
             with self.store.transaction() as db:
                 now = self.clock()
+                if expected_line:
+                    require(
+                        db.execute("SELECT id FROM line_slot").fetchone()[0] == expected_line,
+                        "line",
+                        "连线已结束，请重新核对当前会话",
+                    )
                 self._expire(db, now)
                 if action == "pair":
                     actor = binding.redeem(db, proof, now)
@@ -275,71 +285,72 @@ class Team:
 
     def state(self):
         with self.store.transaction(write=False) as db:
-            roster = []
-            project = dict(db.execute("SELECT * FROM project").fetchone())
-            now = self.clock()
-            for config in self.settings.members:
-                row = binding.member(db, config.agent_id)
-                link = native.public(db, row)
-                counts = {
-                    r[0]: r[1]
-                    for r in db.execute(
-                        "SELECT state,count(*) FROM delivery WHERE recipient=? GROUP BY state",
-                        (config.agent_id,),
-                    )
-                }
-                roster.append(
-                    {
-                        **config.model_dump(),
-                        "capabilities": ADAPTERS[config.adapter].capabilities(),
-                        "actual_model": "未核实",
-                        "native": link,
-                        "timing": timing(row, now, project["paused"], link),
-                        "review_entry": (row["ticket_scope"] or "").startswith("R-"),
-                        "entry_pending": (
-                            (
-                                row["ticket_scope"] == "sync"
-                                or (row["ticket_scope"] or "").startswith("R-")
-                            )
-                            and row["ticket_epoch"] == row["epoch"]
-                            and row["control"] == "team"
-                            and row["ticket_until"] > now
-                        ),
-                        "counts": counts,
-                        "probe": probe.status(db, row),
-                        **{
-                            k: row[k]
-                            for k in (
-                                "generation",
-                                "binding_id",
-                                "last_seen",
-                                "ticket_until",
-                                "code_until",
-                                "epoch",
-                                "control",
-                                "held_at",
-                                "busy",
-                                "resume_requested",
-                            )
-                        },
-                    }
+            return self.snapshot(db)
+
+    def snapshot(self, db):
+        """Read a consistent public view, including inside an atomic line close."""
+        roster = []
+        project = dict(db.execute("SELECT * FROM project").fetchone())
+        now = self.clock()
+        for config in self.settings.members:
+            row = binding.member(db, config.agent_id)
+            link = native.public(db, row)
+            counts = {
+                r[0]: r[1]
+                for r in db.execute(
+                    "SELECT state,count(*) FROM delivery WHERE recipient=? GROUP BY state",
+                    (config.agent_id,),
                 )
-            return {
-                **project,
-                "title": self.settings.title,
-                "service_id": self.service_id,
-                "now": now,
-                "limits": {
-                    "max_rework": self.settings.max_rework,
-                    "max_depth": self.settings.max_depth,
-                    "timeout_minutes": self.settings.timeout_minutes,
-                    "pair_seconds": self.settings.pair_seconds,
-                    "receipt_seconds": self.settings.receipt_seconds,
-                },
-                "members": roster,
-                "link_requests": native.proposals(self, db, now),
-                "messages": [dict(r) for r in db.execute("SELECT * FROM messages ORDER BY seq")],
-                "deliveries": [dict(r) for r in db.execute("SELECT * FROM delivery")],
-                "timeline": [dict(r) for r in db.execute("SELECT * FROM timeline ORDER BY n")],
-                **tasks.snapshot(db),
             }
+            roster.append(
+                {
+                    **config.model_dump(),
+                    "capabilities": ADAPTERS[config.adapter].capabilities(),
+                    "actual_model": "未核实",
+                    "native": link,
+                    "timing": timing(row, now, project["paused"], link),
+                    "review_entry": (row["ticket_scope"] or "").startswith("R-"),
+                    "entry_pending": (
+                        (row["ticket_scope"] == "sync" or (row["ticket_scope"] or "").startswith("R-"))
+                        and row["ticket_epoch"] == row["epoch"]
+                        and row["control"] == "team"
+                        and row["ticket_until"] > now
+                    ),
+                    "counts": counts,
+                    "probe": probe.status(db, row),
+                    **{
+                        k: row[k]
+                        for k in (
+                            "generation",
+                            "binding_id",
+                            "last_seen",
+                            "ticket_until",
+                            "code_until",
+                            "epoch",
+                            "control",
+                            "held_at",
+                            "busy",
+                            "resume_requested",
+                        )
+                    },
+                }
+            )
+        return {
+            **project,
+            "title": self.settings.title,
+            "service_id": self.service_id,
+            "now": now,
+            "limits": {
+                "max_rework": self.settings.max_rework,
+                "max_depth": self.settings.max_depth,
+                "timeout_minutes": self.settings.timeout_minutes,
+                "pair_seconds": self.settings.pair_seconds,
+                "receipt_seconds": self.settings.receipt_seconds,
+            },
+            "members": roster,
+            "link_requests": native.proposals(self, db, now),
+            "messages": [dict(r) for r in db.execute("SELECT * FROM messages ORDER BY seq")],
+            "deliveries": [dict(r) for r in db.execute("SELECT * FROM delivery")],
+            "timeline": [dict(r) for r in db.execute("SELECT * FROM timeline ORDER BY n")],
+            **tasks.snapshot(db),
+        }

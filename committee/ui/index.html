@@ -6,7 +6,6 @@
   <title>Agent Committee · 工作组</title>
   <link rel="icon" href="/assets/mark.svg">
   <link rel="stylesheet" href="/assets/app.css">
-  <link rel="stylesheet" href="/assets/timeline.css">
   <script type="module" src="/assets/app.js"></script>
 </head>
 <body>
@@ -32,21 +31,22 @@
     </header>
     <div id="connection" hidden role="status">服务已断开。当前显示最后一次同步的内容，重新连接后才能操作。</div>
     <nav id="mobile" aria-label="工作组面板">
-      <button data-panel="left">成员与任务</button>
+      <button data-panel="left">连线</button>
       <button data-panel="center" aria-current="page">讨论</button>
-      <button data-panel="right">任务详情</button>
+      <button data-panel="right">成员与任务</button>
     </nav>
     <main data-panel="center">
-      <aside id="left">
-        <div class="sideHeading"><h2>团队成员</h2><span id="teamCount" class="num"></span></div>
+      <aside id="left" aria-label="连线列表">
+        <div class="sideHeading"><h2>我的连线</h2><button data-act="newLine" class="small primary">＋ 新建连线</button></div>
+        <input id="findLine" type="search" autocomplete="off" aria-label="搜索连线" placeholder="搜索连线">
         <div id="proposals" aria-live="polite" hidden></div>
-        <div id="members"></div>
-        <div class="sideHeading"><h2>任务</h2><button id="newTask" data-act="new" class="primary small">＋ 新建任务</button></div>
-        <div id="tasks"></div>
+        <nav id="lines" aria-label="当前和历史连线"></nav>
       </aside>
       <section id="center">
         <div id="discuss">
-          <div class="titleLine"><h1 id="room">团队讨论</h1><button class="iconOnly" data-act="export" aria-label="导出团队记录" title="导出团队记录"><svg class="i"><use href="/assets/icons.svg#download"/></svg></button></div>
+          <div class="titleLine"><button class="small" id="backToLine" data-act="task" hidden>全部讨论</button><h1 id="room">团队讨论</h1><span class="grow"></span><span id="roomState"></span>
+            <button class="iconOnly" data-act="find" aria-label="搜索本连线" title="搜索本连线"><svg class="i"><use href="/assets/icons.svg#search"/></svg></button><button class="iconOnly" data-act="export" aria-label="导出当前连线" title="导出当前连线"><svg class="i"><use href="/assets/icons.svg#download"/></svg></button></div>
+          <div id="searchBar" hidden><input type="search" id="findMessage" placeholder="搜索本连线的消息" aria-label="搜索本连线的消息"><small id="matches"></small><button data-act="find" class="small">关闭</button></div>
           <div class="tabs" role="group" aria-label="消息筛选">
             <button data-filter="all" aria-pressed="true">全部</button>
             <button data-filter="public" aria-pressed="false">公开</button>
@@ -55,7 +55,9 @@
           </div>
         </div>
         <div id="manual" hidden></div>
-        <section id="feed" aria-label="讨论消息"></section>
+        <section id="feed" aria-label="讨论消息" tabindex="0"></section>
+        <button id="jumpLatest" hidden data-act="latest" class="small">回到最新 ↓</button>
+        <div id="readOnly" hidden></div>
         <div id="composerArea">
           <div id="finished" hidden>任务已结束，记录已保留。<button data-act="task" class="small" data-id="">回到全部讨论</button></div>
           <form id="compose">
@@ -70,47 +72,15 @@
           <p id="privacy"></p>
         </div>
       </section>
-      <aside id="right" aria-label="任务详情"></aside>
+      <aside id="right" aria-label="成员与任务">
+        <p class="hint muted" id="newHint">选中一条连线即可查看成员与任务。</p>
+        <section id="lineInfo"></section>
+        <div id="members"></div>
+        <div id="detail"></div>
+        <div class="sideHeading" id="taskHeading"><h2>任务</h2><button id="newTask" data-act="new" class="small">＋ 新建任务</button></div>
+        <div id="tasks"></div>
+      </aside>
     </main>
-    <section id="monitor" hidden aria-label="团队监视">
-      <div id="historyHeading">
-        <h1>团队监视</h1>
-        <span id="historyStats"></span>
-        <button id="waitingLinks" class="warn small" data-act="connections" hidden></button>
-        <nav aria-label="回看时间线">
-          <button data-step="first" title="最早一条">最早</button>
-          <button data-step="back" aria-label="上一条">↑</button>
-          <output id="historyPosition"></output>
-          <button data-step="next" aria-label="下一条">↓</button>
-          <button id="follow" data-step="follow" aria-pressed="true">跟随最新</button>
-        </nav>
-      </div>
-      <div id="historyFilters" role="search" aria-label="筛选团队历史">
-        <select id="historyKind" aria-label="记录类型">
-          <option value="">交流与分工</option><option value="message">全部消息</option>
-          <option value="assign">派工与复核</option><option value="control">接管与派发</option>
-          <option value="receipt">收件回执</option><option value="all">全部事件</option>
-        </select>
-        <select id="historyFrom" aria-label="发起者"></select>
-        <select id="historyTo" aria-label="接收者"></select>
-        <select id="historyTask" aria-label="任务及其子任务"></select>
-        <input id="historySearch" type="search" aria-label="搜索历史" placeholder="搜索原文、任务、证据或编号">
-        <button data-step="reset">清除筛选</button>
-      </div>
-      <div id="historyBody">
-        <div id="overview">
-          <h2>历史缩略图</h2>
-          <div id="overviewTrack" tabindex="0" role="slider" aria-label="在缩略图上定位历史" aria-orientation="vertical" aria-valuemin="1"></div>
-          <small>早 ↓ 晚</small>
-        </div>
-        <section id="sequence" aria-label="协作时序图" tabindex="0">
-          <div id="lanes"></div>
-          <div id="steps" role="list"></div>
-          <p id="noHistory" hidden></p>
-        </section>
-        <section id="historyDetail" aria-label="所选事件详情" tabindex="0"></section>
-      </div>
-    </section>
   </div>
   <dialog id="dialog" aria-labelledby="modalTitle"><form id="editor" autocomplete="off"></form></dialog>
   <div role="status" id="toast" hidden></div>

@@ -1,0 +1,182 @@
+import {$,esc,pretty,label,button,mini,icon,date,opt,receipts} from './views.js';
+import {panel,confirmBox} from './forms.js';
+
+const when=at=>new Date(at*1000).toLocaleString('zh-CN',{month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit',hour12:false});
+const tally=line=>`${line.message_count} 条消息 · ${line.task_count} 个任务`;
+const lastRead=new Map();
+let lastGroups;
+const selected=id=>document.querySelector('[data-act=line][data-id="'+id+'"]');
+function status(line) {
+  if(line.archived) return '已归档';
+  if(line.ended!=null) return '已解绑';
+  if(line.detached) return '待解绑';
+  if(line.linked.length===2) return '已连接';
+  if(line.bound.length===2) return '已配对';
+  return line.bound.length?'待接入另一端':'待配对';
+}
+function item(line,id){
+  const active=line.id===id;
+  const count=line.message_count;
+  if(active||!lastRead.has(line.id)) lastRead.set(line.id,count);
+  const unread=count-lastRead.get(line.id);
+  return `<div class="lineItem ${active?'active':''}">
+    <button type="button" class="chooseLine" data-act="line" data-id="${line.id}" ${active?'aria-current="page"':''} title="${esc(line.name)}">
+      <span class="titleLine">${icon(line.archived?'archive':line.ended!=null?'chat':'link')}<b>${esc(line.name)}</b>
+      ${unread>0?`<em class="unread">+${unread}</em>`:''}</span>
+      <span class="lineMeta">${line.ended!=null?when(line.last):status(line)} · ${count} 条消息</span>
+    </button>
+    ${mini('lineMenu','管理 '+line.name,'more',line.id)}
+  </div>`;
+}
+
+export function renderList(s){
+  const q=$('findLine').value.toLowerCase().trim();
+  const rows=s.lines.filter(t=>t.name.toLowerCase().includes(q));
+  const sections=[
+    ['当前连线',rows.filter(l=>l.ended==null)],
+    ['已解绑',rows.filter(l=>l.ended!=null&&!l.archived)],
+    ['已归档',rows.filter(l=>l.archived)]
+  ];
+  const open=$('archiveGroup')?.open || s.line.archived || q;
+  const groups=sections.map(([title,items],i)=>{
+    if(!items.length) return '';
+    const label=`${title} <span>${items.length}</span>`;
+    const list=items.map(l=>item(l,s.line.id)).join('');
+    return i===2?`<details id="archiveGroup" ${open?'open':''}><summary>${label}</summary>${list}</details>`:
+      `<section class="lineGroup"><h3>${label}</h3>${list}</section>`;
+  }).join('');
+  const container=$('lines'), focus=document.activeElement?.dataset;
+  if(lastGroups!==groups){
+    container.innerHTML=groups||`<p class="muted hint">${q?'没有匹配的连线':'配对后，每条连线都会出现在这里。'}</p>`;
+    lastGroups=groups;
+    if(focus?.act==='line') selected(focus.id)?.focus({preventScroll:true});
+  }
+}
+
+export function renderLines(s){
+  renderList(s);
+  const proposals=s.link_requests;
+  $('proposals').hidden=!proposals.length;
+  $('proposals').innerHTML=proposals.map(p=>{
+    const match=s.lines.find(l=>l.id===p.line_id);
+    const pick=choices(s,p);
+    const stale=p.line_id && (!match || match.ended!=null);
+    const note=stale?'原连线已结束，请重新发起。':match?'接入「'+match.name+'」':
+      pick.length?'选择连线或新建，核对双方尾号。':'核对会话尾号后新建连线。';
+    return `<article class="invitation"><strong>连线申请</strong>
+      <p>${esc(note)}</p>
+      ${p.targets.map(t=>`<div class="titleLine"><span>${pretty(t.agent_id)}</span><code>…${esc(t.suffix)}</code></div>`).join('')}
+      <div class="row">${stale?'':button('approveLink',pick.length?'选择连线':'确认连线','link',p.id,'primary small')}${button('declineLink','忽略','',p.id,'small')}</div>
+    </article>`;
+  }).join('');
+  const line=s.line, closed=line.ended!=null;
+  const info=$('lineInfo');
+  $('left').classList.toggle('pending',!!proposals.length);
+  $('mobile').querySelector('[data-panel=left]').textContent=proposals.length?`连线 (待确认 ${proposals.length})`:'连线';
+  $('roomState').textContent=line.empty?'':status(line);
+  $('roomState').hidden=line.empty;
+  $('workspace').classList.toggle('historical',closed);
+  $('readOnly').hidden=!closed;
+  $('readOnly').innerHTML=closed?`${icon('lock')}<span>${line.archived?'已归档':'已解绑'}，仅供回看。${line.source!=='line'?'旧记录按发送和引用关系整理。':''}</span>${button('newLine','新建连线','plus','','small')}`:'';
+  $('composerArea').hidden=closed||line.empty;
+  for(const el of $('discuss').querySelectorAll('.tabs,.iconOnly[data-act]')) el.hidden=line.empty;
+  info.hidden=!!line.empty;
+  info.innerHTML=line.empty?'':`<div class="sideHeading"><h2>连线信息</h2>${mini('lineMenu','管理当前连线','more',line.id)}</div>
+    <div class="lineTitle">${esc(line.name)}${mini('renameLine','重命名','edit',line.id)}</div>
+    <small>${tally(line)}</small>
+    ${closed?`<div class="pastMembers">${s.members.map(m=>pretty(m.agent_id)).join('  /  ')}</div>
+    <div class="datePair"><span>${line.source==='line'?'创建时间':'首条记录'}</span>${date(line.created)}</div>
+    <div class="datePair"><span>${line.source==='line'?'解绑时间':'末条记录'}</span>${date(line.ended)}</div>
+    <div class="row wrap">${button('archiveLine',line.archived?'取消归档':'归档','archive',line.id,'small')}
+    ${button('export','导出','download',line.id,'small')}${button('deleteLine','删除','trash',line.id,'small dangerText')}</div>`:
+    `<div class="row wrap">${button('endLine',line.bound.length?'解绑整条连线':'结束连线','',line.id,'small')}</div>`}`;
+}
+
+function choices(s,p){
+  if(p.line_id) return [];
+  return s.lines.filter(l=>l.ended==null&&!l.detached && p.targets.every(t=>!l.bound.includes(t.agent_id)));
+}
+
+export function approve(s,id,send){
+  const p=s.link_requests.find(p=>p.id===id);
+  if(!p) throw Error('申请已处理或过期');
+  const options=choices(s,p);
+  const connect=line_id=>send('decide_link',{line_id,proposal:id,approve:true});
+  if(!options.length) return connect(p.line_id||'new');
+  panel('选择连线',`<p>核对原聊天的会话尾号</p>
+    ${p.targets.map(t=>`<div class="titleLine">${pretty(t.agent_id)} <code>…${esc(t.suffix)}</code></div>`).join('')}
+    <label>接入位置<select name="target">
+      ${opt('new','＋ 新建连线','new')}${options.map(l=>opt(l.id,l.name+' · '+status(l)+' · '+when(l.created))).join('')}
+    </select></label><p class="note">接入现有连线时，该聊天可以领取分配给它的待收消息。</p>`,
+    '确认连线',form=>connect(form.target));
+}
+
+function management(line){
+  const closed=line.ended!=null;
+  return panel('管理连线',`<div><h3 class="wrapName">${esc(line.name)}</h3><small>${status(line)} · ${tally(line)}</small></div>
+    <div class="lineMenu">
+    ${button('renameLine','重命名','edit',line.id)}
+    ${button('export','导出这条连线','download',line.id)}
+    ${closed?button('archiveLine',line.archived?'取消归档':'归档','archive',line.id)+
+      button('deleteLine','删除整条历史','trash',line.id,'dangerText'):
+      button('endLine',line.bound.length?'解绑整条连线':'结束连线','link',line.id,'dangerText')}
+    </div>`);
+}
+
+export function lineAction(s,action,id,send,download){
+  const line=id?s.lines.find(item=>item.id===id):s.line;
+  if(action==='newLine') {
+    let number=s.lines.length+1;
+    while(s.lines.some(l=>l.name==='连线 '+number)) number++;
+    const both=s.members.length===2 && s.members.every(m=>['codex','antigravity'].includes(m.adapter));
+    const manual=both?`<details class="directPair"><summary>已有两段聊天的 ID？直接配对</summary>
+      ${s.members.map(m=>`<label>${pretty(m.agent_id)} 会话 ID<input name="endpoint_${m.agent_id}" autocomplete="off" spellcheck="false" maxlength="36" placeholder="xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx"></label>`).join('')}
+      <label class="labConsent"><input type="checkbox" name="auto" checked><span>新消息到达时，自动通知这两段原聊天。</span></label></details>`:'';
+    panel('新建连线',`<label>连线名称<input name="name" required maxlength="100" placeholder="例如，自然语言处理" value="连线 ${number}"></label>
+      <p class="note">可以先创建，再用插件发起配对。每段聊天只能加入一条连线。</p>${manual}`,
+      '创建连线',d=>{
+        const fields={name:d.name.trim(),line_id:'new'};
+        const pairs=s.members.map(m=>[m.agent_id,d['endpoint_'+m.agent_id]?.trim()]).filter(([,value])=>value);
+        if(pairs.length && $('editor').querySelector('.directPair')?.open){
+          if(pairs.length!==2) throw Error('请填写两端的会话 ID，或收起直接配对后再创建。');
+          fields.endpoints=Object.fromEntries(pairs);
+          fields.auto=d.auto==='on';
+        }
+        return send('create_line',fields);
+      });
+    $('editor').querySelector('input').select();
+    return;
+  }
+  if(!line||line.empty) throw Error('这条连线已不存在，请重新选择');
+  const key={line_id:line.id,version:line.version};
+  switch(action){
+    case 'lineMenu': return management(line);
+    case 'renameLine':
+      panel('重命名连线',`<label>连线名称<input name="name" maxlength="100" required value="${esc(line.name)}"></label>`,
+        '保存',d=>send('rename_line',{...key,name:d.name.trim()}));
+      $('editor').querySelector('input').select();
+      break;
+    case 'endLine': return confirmBox(line.bound.length?'解绑整条连线':'结束连线',
+      `「${line.name}」的两端都将停止收发，未送达的消息不再派发。${tally(line)}将保留为只读历史。再次配对会新建连线。`,
+      line.bound.length?'确认解绑':'确认结束',()=>send('end_line',{...key,confirm:line.id}),true);
+    case 'archiveLine': return send('archive_line',{...key,archived:!line.archived}).then(()=>$('dialog').close());
+    case 'deleteLine': return confirmBox('删除整条连线历史？',
+      `「${line.name}」\n${tally(line)}，以及对应的回执、版本和复核记录将从控制台永久删除。此操作无法撤销。两端的原生聊天和已导出的文件不受影响。`,
+      '确认删除',()=>send('delete_line',{...key,confirm:line.id}),true);
+    case 'export': return confirmBox('导出这条连线',
+      `「${line.name}」\n${tally(line)}。文件包含定向消息和相关回执，请妥善保管。`,
+      '导出 JSON',()=>download(line));
+  }
+}
+
+export function deliveryDetails(s,id){
+  const msg=s.messages.find(m=>m.id===id);
+  const rows=s.deliveries.filter(d=>d.message_id===id);
+  if(!msg) return;
+  const stages=[['notified_at','通知'],['claimed_at','领取'],['acked_at','确认']];
+  panel('投递详情',`<p>${pretty(msg.sender)} → ${pretty(msg.audience)}<br><small>${date(msg.sent_at)} · ${esc(msg.id)}</small></p>
+    ${rows.map(d=>`<div class="record"><div class="titleLine"><strong>${pretty(d.recipient)}</strong>${receipts[d.state]}</div>
+      ${d.note?`<p class="warning">${esc(d.note)}</p>`:''}
+      ${stages.map(([key,name])=>d[key]?`<p>${name} · ${date(d[key])}</p>`:'').join('')}
+      ${d.state==='uncertain'&&s.line.ended==null?button('receipt','核实投递','',d.message_id+'|'+d.recipient):''}</div>`).join('')}`);
+}

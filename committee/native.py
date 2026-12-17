@@ -198,6 +198,7 @@ def proposals(team, db, now):
             {
                 "id": row["id"],
                 "expires": row["expires"],
+                "line_id": targets[0].get("line_id"),
                 "targets": [
                     {"agent_id": t["agent_id"], "suffix": t["conversation_id"][-8:]} for t in targets
                 ],
@@ -206,7 +207,26 @@ def proposals(team, db, now):
     return result
 
 
-def connect(team, identity, params):
+def describe(team, db, addresses):
+    targets = []
+    complete = True
+    for name, address in addresses:
+        actor = binding.member(db, name)
+        link = link_for(db, name)
+        complete = complete and bool(link and link["target_hash"] == fingerprint(team, address))
+        targets.append(
+            {
+                "agent_id": actor["id"],
+                "epoch": actor["epoch"],
+                "generation": actor["generation"],
+                "binding_id": actor["binding_id"],
+                "conversation_id": address,
+            }
+        )
+    return targets, complete
+
+
+def connect(team, identity, params, *, resolve=None):
     """Only propose a route. A signed-in leader must activate it."""
     rid, data = team._validate({"connect": contracts.Connect}, "connect", params)
     require(identity, "identity", "需要核实原聊天", 403)
@@ -228,26 +248,13 @@ def connect(team, identity, params):
         )
         require(addresses[0][1] != addresses[1][1], "duplicate", "两个端点需要不同的聊天")
     owner = fingerprint(team, origin)
+    selection = resolve(addresses) if resolve else None
     with team.store.transaction() as db:
         now = team.clock()
         team._expire(db, now)
 
         def create():
-            targets = []
-            complete = True
-            for name, address in addresses:
-                actor = binding.member(db, name)
-                link = link_for(db, actor["id"])
-                complete = complete and bool(link and link["target_hash"] == fingerprint(team, address))
-                targets.append(
-                    {
-                        "agent_id": actor["id"],
-                        "epoch": actor["epoch"],
-                        "generation": actor["generation"],
-                        "binding_id": actor["binding_id"],
-                        "conversation_id": address,
-                    }
-                )
+            targets, complete = selection or describe(team, db, addresses)
             if complete:
                 return {"status": "linked", "agent_id": targets[0]["agent_id"]}
             require(
@@ -282,24 +289,28 @@ def decide(team, db, now, data):
     ).fetchone()
     require(row, "proposal", "连线申请已过期或处理过")
     if data["approve"]:
-        for target in _request_targets(team, row):
-            prev = link_for(db, target["agent_id"])
-            actor = binding.member(db, target["agent_id"])
-            require(
-                all(actor[k] == target[k] for k in ("generation", "epoch", "binding_id")),
-                "stale",
-                "连线申请之后绑定或控制代次已改变",
-            )
-            if prev:
-                require(
-                    prev["target_hash"] == fingerprint(team, target["conversation_id"]),
-                    "linked",
-                    "已有其他聊天连接，切换前请先解绑",
-                )
-            else:
-                configure(team, db, now, "link_native", {**target, "auto": data["auto"]})
+        approve(team, db, now, _request_targets(team, row), data["auto"])
     db.execute("DELETE FROM link_requests WHERE id=?", (data["proposal"],))
     return {"approved": data["approve"]}
+
+
+def approve(team, db, now, targets, auto):
+    for target in targets:
+        prev = link_for(db, target["agent_id"])
+        actor = binding.member(db, target["agent_id"])
+        require(
+            all(actor[k] == target[k] for k in ("generation", "epoch", "binding_id")),
+            "stale",
+            "连线申请之后绑定或控制代次已改变",
+        )
+        if prev:
+            require(
+                prev["target_hash"] == fingerprint(team, target["conversation_id"]),
+                "linked",
+                "已有其他聊天连接，切换前请先解绑",
+            )
+        else:
+            configure(team, db, now, "link_native", {**target, "auto": auto})
 
 
 def disconnect(team, identity, params):
