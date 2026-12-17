@@ -1,0 +1,10 @@
+{
+  "command": "cmd.exe",
+  "args": [
+    "/d",
+    "/c",
+    "..\\..\\scripts\\notify.cmd",
+    "listen"
+  ],
+  "restart_policy": "on-failure"
+}

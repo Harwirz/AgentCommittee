@@ -1,0 +1,33 @@
+{
+  "mode": "native",
+  "alias_note": "历史角色按客户端名称展示。任务编号、时间和产物摘要保持原值。",
+  "service_id": "c9d51ea7",
+  "revision": 250,
+  "seed": 84672,
+  "nonempty_inputs": 107,
+  "empty_error": "ValueError",
+  "rounds": [
+    {
+      "task_id": "T-b422d9e0a915",
+      "version": 2,
+      "assignee": "codex",
+      "reviewer": "antigravity",
+      "reviewed": "2026-12-17T17:05:24+08:00",
+      "closed": "2026-12-17T17:05:49+08:00",
+      "implemented_sha256": "E84D02079273A30BEAF4B632B9274429CF960EF4FE722C81162888C4C0EB507B",
+      "checks_sha256": "97D8DE1782FBD630E55C3A387A5479E5E5B5627CDEC27B940A0A2781A7D16E1A",
+      "assertions": 6
+    },
+    {
+      "task_id": "T-547de4f3761d",
+      "version": 2,
+      "assignee": "antigravity",
+      "reviewer": "codex",
+      "reviewed": "2026-12-17T17:41:35+08:00",
+      "closed": "2026-12-17T17:42:49+08:00",
+      "implemented_sha256": "C51539C94A2EC4B87059EFA24C0C8C376F976D8FB04EBC2518A486CC1B9B5215",
+      "checks_sha256": "E0579173A4DD4C9A97D462D42F5E9E9738D8A6FC065696A968FC27D92773ECDC",
+      "assertions": 5
+    }
+  ]
+}

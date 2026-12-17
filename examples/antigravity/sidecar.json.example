@@ -1,0 +1,7 @@
+{
+  "display_name": "Agent Committee · 单次编号通知",
+  "description": "仅在本人授权的匹配窗口投递一个消息编号，120 秒内没有授权就退出。修改命令路径后再手动启用。",
+  "command": "C:\\Windows\\System32\\cmd.exe",
+  "args": ["/d", "/c", "F:\\AgentCommittee\\Sidecar.cmd"],
+  "restart_policy": "never"
+}

@@ -1,0 +1,34 @@
+{
+  "mcpServers": {
+    "agentcommittee": {
+      "serverUrl": "http://127.0.0.1:8765/mcp",
+      "tools": {
+        "open_monitor": {"eager":true},
+        "connection_check": {
+          "eager": true
+        },
+        "connect": {
+          "eager": true
+        },
+        "disconnect": {
+          "eager": true
+        },
+        "sync": {
+          "eager": true
+        },
+        "read_inbox": {
+          "eager": true
+        },
+        "ack_message": {
+          "eager": true
+        },
+        "send_message": {
+          "eager": true
+        },
+        "reply": {
+          "eager": true
+        }
+      }
+    }
+  }
+}

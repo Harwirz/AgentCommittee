@@ -1,0 +1,179 @@
+{
+  "type": "native",
+  "project": "demo",
+  "service": "88cf8114",
+  "revision": 305,
+  "versions": {
+    "codex": "26.1212.5555.0",
+    "antigravity": "2.41.1.0"
+  },
+  "generation": 1,
+  "epoch": 2,
+  "matched_client_and_session": 30,
+  "notices": 10,
+  "acknowledgements": 10,
+  "final": 451,
+  "elapsed_seconds": 296.633,
+  "steps": [
+    {
+      "n": 1,
+      "member": "codex",
+      "input": 381,
+      "output": 388,
+      "queued": "2026-12-17T19:37:17.472+08:00",
+      "notified": "2026-12-17T19:37:17.897+08:00",
+      "claimed": "2026-12-17T19:37:39.966+08:00",
+      "acknowledged": "2026-12-17T19:37:40.259+08:00",
+      "posted": "2026-12-17T19:37:40.325+08:00",
+      "calls": [
+        "read_inbox",
+        "ack_message",
+        "send_message"
+      ]
+    },
+    {
+      "n": 2,
+      "member": "antigravity",
+      "input": 388,
+      "output": 395,
+      "queued": "2026-12-17T19:37:40.325+08:00",
+      "notified": "2026-12-17T19:37:41.075+08:00",
+      "claimed": "2026-12-17T19:37:55.623+08:00",
+      "acknowledged": "2026-12-17T19:38:07.782+08:00",
+      "posted": "2026-12-17T19:38:19.835+08:00",
+      "calls": [
+        "read_inbox",
+        "ack_message",
+        "reply"
+      ]
+    },
+    {
+      "n": 3,
+      "member": "codex",
+      "input": 395,
+      "output": 402,
+      "queued": "2026-12-17T19:38:19.835+08:00",
+      "notified": "2026-12-17T19:38:19.948+08:00",
+      "claimed": "2026-12-17T19:38:36.747+08:00",
+      "acknowledged": "2026-12-17T19:38:37.012+08:00",
+      "posted": "2026-12-17T19:38:37.059+08:00",
+      "calls": [
+        "read_inbox",
+        "ack_message",
+        "reply"
+      ]
+    },
+    {
+      "n": 4,
+      "member": "antigravity",
+      "input": 402,
+      "output": 409,
+      "queued": "2026-12-17T19:38:37.059+08:00",
+      "notified": "2026-12-17T19:38:37.867+08:00",
+      "claimed": "2026-12-17T19:38:51.706+08:00",
+      "acknowledged": "2026-12-17T19:39:03.964+08:00",
+      "posted": "2026-12-17T19:39:17.917+08:00",
+      "calls": [
+        "read_inbox",
+        "ack_message",
+        "reply"
+      ]
+    },
+    {
+      "n": 5,
+      "member": "codex",
+      "input": 409,
+      "output": 416,
+      "queued": "2026-12-17T19:39:17.917+08:00",
+      "notified": "2026-12-17T19:39:18.099+08:00",
+      "claimed": "2026-12-17T19:39:36.374+08:00",
+      "acknowledged": "2026-12-17T19:39:36.693+08:00",
+      "posted": "2026-12-17T19:39:36.784+08:00",
+      "calls": [
+        "read_inbox",
+        "ack_message",
+        "reply"
+      ]
+    },
+    {
+      "n": 6,
+      "member": "antigravity",
+      "input": 416,
+      "output": 423,
+      "queued": "2026-12-17T19:39:36.784+08:00",
+      "notified": "2026-12-17T19:39:37.696+08:00",
+      "claimed": "2026-12-17T19:39:50.749+08:00",
+      "acknowledged": "2026-12-17T19:40:02.431+08:00",
+      "posted": "2026-12-17T19:40:13.430+08:00",
+      "calls": [
+        "read_inbox",
+        "ack_message",
+        "reply"
+      ]
+    },
+    {
+      "n": 7,
+      "member": "codex",
+      "input": 423,
+      "output": 430,
+      "queued": "2026-12-17T19:40:13.430+08:00",
+      "notified": "2026-12-17T19:40:14.098+08:00",
+      "claimed": "2026-12-17T19:40:36.579+08:00",
+      "acknowledged": "2026-12-17T19:40:36.878+08:00",
+      "posted": "2026-12-17T19:40:36.945+08:00",
+      "calls": [
+        "read_inbox",
+        "ack_message",
+        "reply"
+      ]
+    },
+    {
+      "n": 8,
+      "member": "antigravity",
+      "input": 430,
+      "output": 437,
+      "queued": "2026-12-17T19:40:36.945+08:00",
+      "notified": "2026-12-17T19:40:37.453+08:00",
+      "claimed": "2026-12-17T19:40:49.514+08:00",
+      "acknowledged": "2026-12-17T19:41:01.599+08:00",
+      "posted": "2026-12-17T19:41:13.209+08:00",
+      "calls": [
+        "read_inbox",
+        "ack_message",
+        "reply"
+      ]
+    },
+    {
+      "n": 9,
+      "member": "codex",
+      "input": 437,
+      "output": 444,
+      "queued": "2026-12-17T19:41:13.209+08:00",
+      "notified": "2026-12-17T19:41:14.207+08:00",
+      "claimed": "2026-12-17T19:41:36.527+08:00",
+      "acknowledged": "2026-12-17T19:41:36.839+08:00",
+      "posted": "2026-12-17T19:41:36.901+08:00",
+      "calls": [
+        "read_inbox",
+        "ack_message",
+        "reply"
+      ]
+    },
+    {
+      "n": 10,
+      "member": "antigravity",
+      "input": 444,
+      "output": 451,
+      "queued": "2026-12-17T19:41:36.901+08:00",
+      "notified": "2026-12-17T19:41:37.202+08:00",
+      "claimed": "2026-12-17T19:41:50.294+08:00",
+      "acknowledged": "2026-12-17T19:42:01.766+08:00",
+      "posted": "2026-12-17T19:42:14.106+08:00",
+      "calls": [
+        "read_inbox",
+        "ack_message",
+        "send_message"
+      ]
+    }
+  ]
+}

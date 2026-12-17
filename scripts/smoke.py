@@ -1,0 +1,225 @@
+"""Exercise only the extracted portable, with a disposable Windows profile on a free port."""
+
+import hashlib
+import json
+import os
+import socket
+import subprocess
+import sys
+import tempfile
+import time
+import zipfile
+from pathlib import Path
+from uuid import uuid4
+
+import httpx
+
+from committee import __version__, desktop
+from committee.config import Settings
+from scripts.release import ROOT
+
+NAME = f"AgentCommittee-{__version__}"
+
+
+def temporary_profile(folder):
+    user = folder / "test-user"
+    user.mkdir()
+    win = Path(os.environ["SYSTEMROOT"])
+    paths = [win, win / "System32"]
+    codex = desktop.codex_program()
+    if codex:
+        paths.append(Path(codex).parent)
+    env = {
+        k: v
+        for k, v in os.environ.items()
+        if not k.upper().startswith(
+            (
+                "CONDA",
+                "_CONDA",
+                "PYTHON",
+                "CODEX",
+                "CHATGPT",
+                "OPENAI",
+                "ANTIGRAVITY",
+                "GOOGLE_",
+                "GEMINI",
+            )
+        )
+    }
+    env.update(
+        PATH=os.pathsep.join(map(str, paths)),
+        COMMITTEE_NONINTERACTIVE="1",
+        USERPROFILE=str(user),
+        HOME=str(user),
+        CODEX_HOME=str(user / ".codex"),
+        LOCALAPPDATA=str(user / "Local"),
+        APPDATA=str(user / "Roaming"),
+    )
+    (user / ".codex").mkdir()
+    return user, env, codex
+
+
+def check(archive, scratch):
+    assert (
+        archive.with_suffix(".zip.sha256").read_text().split()[0]
+        == hashlib.sha256(archive.read_bytes()).hexdigest()
+    )
+    with zipfile.ZipFile(archive) as z:
+        assert not z.testzip()
+        for name in z.namelist():
+            assert (scratch / name).resolve().is_relative_to(scratch.resolve())
+            assert name.startswith(NAME + "/") and "/lab/output/" not in name
+            assert Path(name).suffix.lower() not in {
+                ".key",
+                ".db",
+                ".dpapi",
+                ".sqlite3",
+                ".log",
+                ".env",
+            }
+        z.extractall(scratch)
+    folder = scratch / NAME
+    app = folder / "runtime/AgentCommittee.exe"
+    user, env, cli = temporary_profile(scratch)
+    local = user / "Local" / "AgentCommittee"
+    data = local / "demo"
+    cmd = str(Path(env["SYSTEMROOT"]) / "System32/cmd.exe")
+
+    def run(*args, text="", cwd=folder):
+        proc = subprocess.run(
+            args, input=text.encode(), env=env, cwd=cwd, capture_output=True, timeout=90, check=False
+        )
+        if proc.returncode != 0:
+            raise RuntimeError(f"Process failed, status {proc.returncode}, {Path(args[0]).name}")
+        assert b"acl_" not in proc.stdout + proc.stderr
+        return proc.stdout.decode("utf8")
+
+    assert "登记" in run(app, "setup", text="0\n")
+    if cli:
+        assert "已登记" in run(cmd, "/d", "/c", "Connect.cmd", text="1\nY\n")
+        plugin = user / ".gemini/config/plugins/committee"
+        assert (plugin / "plugin.json").exists()
+        assert (
+            user / ".codex/plugins/cache/committee-local/agent-committee" / __version__ / ".mcp.json"
+        ).exists()
+        try:
+            event_id = str(uuid4())
+            incoming = json.dumps(
+                dict(
+                    hookEventName="PreInvocation",
+                    invocationNum=0,
+                    conversationId=event_id,
+                    rootConversationId=event_id,
+                    lastUserInput="PRIVATE_NOT_READ",
+                )
+            )
+
+            def hint():
+                result = run(cmd, "/d", "/c", r"scripts\notify.cmd", "hint", text=incoming, cwd=plugin)
+                assert "PRIVATE_NOT_READ" not in result
+                return json.loads(result)
+
+            assert not hint()
+            marker = data / ("hint-" + hashlib.sha256(event_id.encode()).hexdigest() + ".json")
+            marker.write_text(json.dumps(dict(id="M-abcdef123456", expires=time.time() + 90)))
+            assert "M-abcdef123456" in str(hint()) and not marker.exists()
+            assert not hint()
+        finally:
+            assert "已撤销" in run(cmd, "/d", "/c", "Connect.cmd", text="3\n")
+        assert not plugin.exists() and not (data / "client.cmd").exists()
+        print("Verified two isolated registrations, hook and removal")
+    else:
+        print("Codex desktop unavailable, skipped isolated installer")
+    output = run(app, "demo")
+    assert output.count("4/5") == 2 and output.count("5/5") == 2 and "6 项已完成" in output
+    print("Offline mean simulations passed in both orientations")
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        options = Settings(port=sock.getsockname()[1])
+    config = scratch / "isolated.json"
+    config.write_text(options.model_dump_json(), encoding="utf8")
+    for iteration in range(2):
+        server = subprocess.Popen(
+            [app, "serve", "--config", config],
+            env=env,
+            cwd=folder,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+        )
+        try:
+            with httpx.Client(base_url=options.origin, trust_env=False, timeout=4) as client:
+                for _ in range(100):
+                    assert server.poll() is None
+                    try:
+                        if (data / "leader.key").exists() and client.get("/").status_code == 200:
+                            break
+                    except httpx.HTTPError:
+                        pass
+                    time.sleep(0.2)
+                else:
+                    raise TimeoutError("Isolated service unavailable")
+                assert "historyFilters" in client.get("/").text
+                assert client.get("/assets/timeline.js").is_success
+                assert client.get("/api/state").status_code == 401
+                payload = {
+                    "jsonrpc": "2.0",
+                    "method": "tools/call",
+                    "id": 1,
+                    "params": {"name": "open_monitor", "arguments": {}},
+                }
+                reply = (
+                    client.post(
+                        "/mcp", headers={"Accept": "application/json, text/event-stream"}, json=payload
+                    )
+                    .raise_for_status()
+                    .json()
+                )
+                assert reply["result"]["structuredContent"] == {"url": options.origin + "/#monitor"}
+                client.headers.update(
+                    {
+                        "Authorization": "Bearer " + (data / "leader.key").read_text().strip(),
+                        "X-Committee": "1",
+                    }
+                )
+
+                def post(name, **params):
+                    return (
+                        client.post(
+                            "/api/" + name,
+                            json={"project_id": "demo", "request_id": uuid4().hex, **params},
+                        )
+                        .raise_for_status()
+                        .json()
+                    )
+
+                if not iteration:
+                    post("send", to="all", body="打包后验证")
+                state = client.get("/api/state").raise_for_status().json()
+                assert (
+                    len(state["messages"]) == 1
+                    and len(state["timeline"]) == 1
+                    and len(state["deliveries"]) == 2
+                )
+                assert state["messages"][0]["body"] == "打包后验证"
+                assert post("stop", service_id=state["service_id"])["stopping"]
+            assert server.wait(timeout=15) == 0
+        finally:
+            if server.poll() is None:
+                server.terminate()
+                server.wait(timeout=15)
+    print("Verified packaged service, MCP open_monitor, persistence and clean stops")
+
+
+if __name__ == "__main__":
+    if (
+        sys.platform != "win32"
+        or Path(sys.prefix).name.lower() != "quantum"
+        or Path(os.environ.get("CONDA_PREFIX", "")) != Path(sys.prefix)
+    ):
+        raise RuntimeError("请先激活 Windows Conda Quantum")
+    artifacts = ROOT / "artifacts"
+    artifacts.mkdir(exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix="便携 smoke ", dir=artifacts) as tmp:
+        check(ROOT / "dist" / (NAME + "-portable-win-x64.zip"), Path(tmp))

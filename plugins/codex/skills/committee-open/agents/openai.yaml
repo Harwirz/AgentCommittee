@@ -1,0 +1,4 @@
+interface:
+  display_name: "打开团队监视"
+  short_description: "从原生聊天打开本机工作组，查看成员协作、任务记录和收件状态。"
+  default_prompt: "用 $committee-open 打开团队监视页。"

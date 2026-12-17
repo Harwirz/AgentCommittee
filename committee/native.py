@@ -1,0 +1,319 @@
+"""Explicit leader-approved mappings. No history or app configuration is accessed here."""
+
+import hmac
+import json
+import secrets
+
+from cryptography.exceptions import InvalidTag
+from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+
+from . import adapters, binding, contracts
+from .errors import Rejected, require
+from .store import encode, remember
+
+ACTIONS = {"link_native", "unlink_native", "set_wake", "decide_link"}
+# Compatibility hint only for clients that cached the v1 schema with a required
+# ticket field. This value carries no authority. New clients simply omit the field.
+NATIVE = "native_session_v1"
+
+
+def key(team, purpose):
+    return hmac.digest(
+        team._secret, ("native/v1/" + team.settings.project_id + "/" + purpose).encode(), "sha256"
+    )
+
+
+def fingerprint(team, target):
+    return hmac.digest(key(team, "index"), target.encode(), "sha256").hex()
+
+
+def _context(team, row):
+    return encode([team.settings.project_id, row["binding_id"], row["generation"]]).encode()
+
+
+def seal(team, row, target):
+    nonce = secrets.token_bytes(12)
+    return nonce + AESGCM(key(team, "address")).encrypt(nonce, target.encode(), _context(team, row))
+
+
+def open_target(team, row, adapter):
+    sealed = row["sealed_target"]
+    try:
+        target = (
+            AESGCM(key(team, "address")).decrypt(sealed[:12], sealed[12:], _context(team, row)).decode()
+        )
+    except (ValueError, InvalidTag, UnicodeError) as exc:
+        raise Rejected("address", "无法读取已登记的聊天地址，请由组长重新核对") from exc
+    target = adapters.address(adapter, target)
+    require(fingerprint(team, target) == row["target_hash"], "address", "聊天地址已改变")
+    return target
+
+
+def link_for(db, name):
+    return db.execute("SELECT * FROM native_links WHERE agent_id=?", (name,)).fetchone()
+
+
+def configure(team, db, now, action, data):
+    if action == "decide_link":
+        return decide(team, db, now, data)
+    name = data["agent_id"]
+    row = binding.member(db, name)
+    profile = adapters.ADAPTERS[row["adapter"]]
+    require(profile.normalize, "adapter", "此入口不支持原生连线")
+    require(not data.get("auto") or profile.native_wake, "adapter", "此入口尚未验证定向通知")
+    require(
+        all(row[k] == data[k] for k in ("binding_id", "generation", "epoch")),
+        "binding",
+        "绑定或控制代次已变",
+    )
+    previous = link_for(db, name)
+    if action == "unlink_native":
+        require(previous, "link", "当前没有原生连线")
+        # Retain the original manual binding and any intervention lock. Stopping
+        # the route is not permission to reclaim a possibly delivered message.
+        db.execute("DELETE FROM native_links WHERE agent_id=?", (name,))
+        db.execute(
+            """UPDATE delivery SET state='uncertain',note='连线已断开，请先核实回执'
+            WHERE recipient=? AND state IN ('claimed','delivering')""",
+            (name,),
+        )
+        return {"agent_id": name, "linked": False}
+    if action == "set_wake":
+        require(previous, "link", "请先指定原聊天")
+        db.execute("UPDATE native_links SET auto=?,status=NULL WHERE agent_id=?", (data["auto"], name))
+        return {"agent_id": name, "auto": data["auto"]}
+    require(not previous, "linked", "请先断开当前连线，不能直接替换原聊天")
+    require(not row["busy"] and row["control"] == "team", "control", "请先核对当前工作或接管状态")
+    require(not row["code_hash"] and not row["ticket_scope"], "pending", "请先核实未使用的接入指令")
+    require(
+        not db.execute(
+            """SELECT 1 FROM delivery WHERE recipient=?
+           AND state IN ('delivering','claimed','uncertain')""",
+            (name,),
+        ).fetchone(),
+        "receipt",
+        "请先核实上一次投递",
+    )
+    target = adapters.address(row["adapter"], data["conversation_id"])
+    fp = fingerprint(team, target)
+    require(
+        not row["target_hash"] or row["target_hash"] == fp,
+        "rebind",
+        "新的聊天必须先解绑，避免继承旧窗口的工作权限",
+    )
+    require(
+        not db.execute("SELECT 1 FROM native_links WHERE target_hash=?", (fp,)).fetchone(),
+        "duplicate",
+        "同一个聊天不能绑定两位成员",
+    )
+    if not row["binding_id"]:
+        db.execute(
+            "UPDATE members SET generation=generation+1,binding_id=? WHERE id=?",
+            ("B-" + secrets.token_hex(12), name),
+        )
+        row = binding.member(db, name)
+    db.execute(
+        """UPDATE members SET ticket_hash=NULL,ticket_until=0,ticket_epoch=NULL,
+             ticket_scope=NULL,target_hash=? WHERE id=?""",
+        (fp, name),
+    )
+    db.execute(
+        """INSERT INTO native_links(agent_id,binding_id,generation,target_hash,sealed_target,
+            linked_at,synced_epoch,after_position,auto)
+            SELECT ?,?,?,?,?,?,?,queue_head,? FROM project""",
+        (
+            name,
+            row["binding_id"],
+            row["generation"],
+            fp,
+            seal(team, row, target),
+            now,
+            row["epoch"],
+            data["auto"],
+        ),
+    )
+    return {
+        "agent_id": name,
+        "linked": True,
+        "generation": row["generation"],
+        "binding_id": row["binding_id"],
+    }
+
+
+def authenticate(team, db, identity):
+    row = db.execute(
+        """SELECT m.*,n.synced_epoch,n.linked_at FROM members m JOIN native_links n
+        ON n.agent_id=m.id AND n.binding_id=m.binding_id AND n.generation=m.generation
+        WHERE m.adapter=? AND n.target_hash=?""",
+        (identity.source, fingerprint(team, identity.target)),
+    ).fetchone()
+    require(row, "native_identity", "当前原生聊天未获此项目授权，请在组长页核对连线", 403)
+    return {**dict(row), "ticket_epoch": row["synced_epoch"], "ticket_scope": None}
+
+
+def seen(db, actor, now, action):
+    db.execute("UPDATE members SET last_seen=? WHERE id=?", (now, actor["id"]))
+    db.execute(
+        """UPDATE native_links SET verified_at=?, synced_epoch=CASE WHEN ? THEN ?
+              ELSE synced_epoch END WHERE agent_id=? AND binding_id=?""",
+        (now, action == "sync", actor["epoch"], actor["id"], actor["binding_id"]),
+    )
+
+
+def public(db, row):
+    link = link_for(db, row["id"])
+    if not link:
+        return None
+    return {
+        "auto": bool(link["auto"]),
+        "verified_at": link["verified_at"],
+        "linked_at": link["linked_at"],
+        "last_wake": link["last_wake"],
+        "status": link["status"],
+        "sync_needed": link["synced_epoch"] != row["epoch"],
+    }
+
+
+def _request_cipher(team):
+    return AESGCM(key(team, "proposal"))
+
+
+def _request_targets(team, row):
+    data = row["addresses"]
+    try:
+        return json.loads(_request_cipher(team).decrypt(data[:12], data[12:], row["id"].encode()))
+    except (InvalidTag, ValueError) as exc:
+        raise Rejected("proposal", "申请已失效，请重新发起") from exc
+
+
+def proposals(team, db, now):
+    result = []
+    for row in db.execute("SELECT * FROM link_requests WHERE expires>? ORDER BY created", (now,)):
+        try:
+            targets = _request_targets(team, row)
+        except Rejected:
+            continue
+        result.append(
+            {
+                "id": row["id"],
+                "expires": row["expires"],
+                "targets": [
+                    {"agent_id": t["agent_id"], "suffix": t["conversation_id"][-8:]} for t in targets
+                ],
+            }
+        )
+    return result
+
+
+def connect(team, identity, params):
+    """Only propose a route. A signed-in leader must activate it."""
+    rid, data = team._validate({"connect": contracts.Connect}, "connect", params)
+    require(identity, "identity", "需要核实原聊天", 403)
+    origin = adapters.address(identity.source, identity.target)
+    sources = [m for m in team.settings.members if m.adapter == identity.source]
+    require(len(sources) == 1, "choice", "无法唯一确定发起成员，请在组长页单独指定")
+    addresses = [(sources[0].agent_id, origin)]
+    require(not data["peer_agent"] or data["peer_conversation_id"], "choice", "请指定对方会话 ID")
+    if data["peer_conversation_id"]:
+        peers = [
+            m
+            for m in team.settings.members
+            if m.agent_id != sources[0].agent_id
+            and (not data["peer_agent"] or m.agent_id == data["peer_agent"])
+        ]
+        require(len(peers) == 1, "choice", "无法唯一确定对方，请明确指定成员别名")
+        addresses.append(
+            (peers[0].agent_id, adapters.address(peers[0].adapter, data["peer_conversation_id"]))
+        )
+        require(addresses[0][1] != addresses[1][1], "duplicate", "两个端点需要不同的聊天")
+    owner = fingerprint(team, origin)
+    with team.store.transaction() as db:
+        now = team.clock()
+        team._expire(db, now)
+
+        def create():
+            targets = []
+            complete = True
+            for name, address in addresses:
+                actor = binding.member(db, name)
+                link = link_for(db, actor["id"])
+                complete = complete and bool(link and link["target_hash"] == fingerprint(team, address))
+                targets.append(
+                    {
+                        "agent_id": actor["id"],
+                        "epoch": actor["epoch"],
+                        "generation": actor["generation"],
+                        "binding_id": actor["binding_id"],
+                        "conversation_id": address,
+                    }
+                )
+            if complete:
+                return {"status": "linked", "agent_id": targets[0]["agent_id"]}
+            require(
+                db.execute("SELECT count(*) FROM link_requests").fetchone()[0] < 16,
+                "limit",
+                "请先在组长页核实待确认的连线",
+            )
+            code = "L-" + secrets.token_hex(8)
+            nonce = secrets.token_bytes(12)
+            payload = nonce + _request_cipher(team).encrypt(
+                nonce, encode(targets).encode(), code.encode()
+            )
+            deadline = now + team.settings.pair_seconds
+            db.execute(
+                "INSERT OR REPLACE INTO link_requests VALUES (?,?,?,?,?)",
+                (code, now, deadline, owner, payload),
+            )
+            team.store.changed(db)
+            return {
+                "status": "pending",
+                "proposal": code,
+                "until": deadline,
+                "next": "请在本机组长页核对两端会话尾号并确认连线。无需粘贴凭证。",
+            }
+
+        return remember(db, "connect/" + owner, rid, data, create)
+
+
+def decide(team, db, now, data):
+    row = db.execute(
+        "SELECT * FROM link_requests WHERE id=? AND expires>?", (data["proposal"], now)
+    ).fetchone()
+    require(row, "proposal", "连线申请已过期或处理过")
+    if data["approve"]:
+        for target in _request_targets(team, row):
+            prev = link_for(db, target["agent_id"])
+            actor = binding.member(db, target["agent_id"])
+            require(
+                all(actor[k] == target[k] for k in ("generation", "epoch", "binding_id")),
+                "stale",
+                "连线申请之后绑定或控制代次已改变",
+            )
+            if prev:
+                require(
+                    prev["target_hash"] == fingerprint(team, target["conversation_id"]),
+                    "linked",
+                    "已有其他聊天连接，切换前请先解绑",
+                )
+            else:
+                configure(team, db, now, "link_native", {**target, "auto": data["auto"]})
+    db.execute("DELETE FROM link_requests WHERE id=?", (data["proposal"],))
+    return {"approved": data["approve"]}
+
+
+def disconnect(team, identity, params):
+    rid, _ = team._validate({"disconnect": contracts.Disconnect}, "disconnect", params)
+    require(identity, "identity", "需要核实原聊天", 403)
+    with team.store.transaction() as db:
+        actor = authenticate(team, db, identity)
+        target = {k: actor[k] for k in ("epoch", "binding_id", "generation")}
+        target["agent_id"] = actor["id"]
+        result = remember(
+            db,
+            "agent/" + actor["id"],
+            rid,
+            ["disconnect", target, actor["linked_at"]],
+            lambda: configure(team, db, team.clock(), "unlink_native", target),
+        )
+        team.store.changed(db)
+    return result

@@ -1,0 +1,11 @@
+{
+  "committee-number": {
+    "PreInvocation": [
+      {
+        "type": "command",
+        "command": "scripts\\notify.cmd hint",
+        "timeout": 12
+      }
+    ]
+  }
+}

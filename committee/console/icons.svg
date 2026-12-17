@@ -1,0 +1,38 @@
+<svg xmlns="http://www.w3.org/2000/svg">
+  <symbol id="plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+  <symbol id="chevron" viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></symbol>
+  <symbol id="down" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
+  <symbol id="x" viewBox="0 0 24 24"><path d="m6 6 12 12M18 6 6 18"/></symbol>
+  <symbol id="arrow" viewBox="0 0 24 24"><path d="M4 12h15m-6-6 6 6-6 6"/></symbol>
+  <symbol id="clock" viewBox="0 0 24 24"><path d="M21 12a9 9 0 1 0-18 0 9 9 0 1 0 18 0M12 6v6l4 2"/></symbol>
+  <symbol id="check" viewBox="0 0 24 24"><path d="m5 12 4 4L19 6"/></symbol>
+  <symbol id="check2" viewBox="0 0 24 24"><path d="m2 12 4 4L16 6m-5 9 2 2 9-10"/></symbol>
+  <symbol id="inbox" viewBox="0 0 24 24"><path d="M3 14 6 4h12l3 10v6H3v-6Zm0 0h5l1 2h6l1-2h5"/></symbol>
+  <symbol id="signal" viewBox="0 0 24 24"><path d="M4 19v-3m5 3v-7m5 7V8m5 11V4"/></symbol>
+  <symbol id="alert" viewBox="0 0 24 24"><path d="M12 7v6m0 3v.1M21 12a9 9 0 1 0-18 0 9 9 0 1 0 18 0"/></symbol>
+  <symbol id="people" viewBox="0 0 24 24"><path d="M4 20v-1a5 5 0 0 1 5-5h2a5 5 0 0 1 5 5v1M10 4a3.5 3.5 0 1 0 0 7 3.5 3.5 0 1 0 0-7m6 1a3 3 0 0 1 0 6m1 3a5 5 0 0 1 4 5v1"/></symbol>
+  <symbol id="pause" viewBox="0 0 24 24"><path d="M8 5v14M16 5v14"/></symbol>
+  <symbol id="play" viewBox="0 0 24 24"><path d="m7 4 12 8-12 8Z"/></symbol>
+  <symbol id="link" viewBox="0 0 24 24"><path d="m10 14 4-4M7.5 10.5l-3 3a4.3 4.3 0 0 0 6 6l3-3m-3-9 3-3a4.3 4.3 0 0 1 6 6l-3 3"/></symbol>
+  <symbol id="clipboard" viewBox="0 0 24 24"><path d="M9 4H5v17h14V4h-4M9 3h6v4H9Zm0 9h6m-6 4h4"/></symbol>
+  <symbol id="lock" viewBox="0 0 24 24"><path d="M5 10h14v11H5zM8 10V7a4 4 0 0 1 8 0v3m-4 5v2"/></symbol>
+  <symbol id="broadcast" viewBox="0 0 24 24"><path d="M5 14a3 3 0 0 1 0-6h5l9-4v14l-9-4zm1 0 2 6h3l-1-6m12-5v4"/></symbol>
+  <symbol id="send" viewBox="0 0 24 24"><path d="M21 3 3 10l8 3 3 8 7-18ZM11 13 21 3"/></symbol>
+  <symbol id="folder" viewBox="0 0 24 24"><path d="M3 6a1 1 0 0 1 1-1h5l2 3h9a1 1 0 0 1 1 1v10H3ZM3 11h18"/></symbol>
+  <symbol id="chat" viewBox="0 0 24 24"><path d="M21 12a9 8 0 0 1-12 7l-5 1 1-4a9 8 0 1 1 16-4ZM8 10h8m-8 4h4"/></symbol>
+  <symbol id="list" viewBox="0 0 24 24"><path d="m3 7 1.5 1.5L8 5m3 2h10M3 16l1.5 1.5L8 14m3 2h10"/></symbol>
+  <symbol id="reply" viewBox="0 0 24 24"><path d="m10 6-7 6 7 6v-4h3q5 0 8 5-1-10-11-10Z"/></symbol>
+  <symbol id="edit" viewBox="0 0 24 24"><path d="M5 15 16 4a2.8 2.8 0 0 1 4 4L9 19l-5 1Zm9-9 4 4"/></symbol>
+  <symbol id="logout" viewBox="0 0 24 24"><path d="M10 4H4v16h6m-1-8h12m-5-5 5 5-5 5"/></symbol>
+  <symbol id="download" viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4"/></symbol>
+  <symbol id="book" viewBox="0 0 24 24"><path d="M5 19V6q0-2 2-2h12v13H7a2 2 0 0 0 0 4h12M9 4v13"/></symbol>
+  <symbol id="history" viewBox="0 0 24 24"><path d="M4 10a8.5 8.5 0 1 1 1 7M4 5v5h5m3-3v5l3 2"/></symbol>
+  <symbol id="menu" viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h16"/></symbol>
+  <symbol id="file" viewBox="0 0 24 24"><path d="M6 3h8l5 5v13H6ZM14 3v6h5m-9 4h5m-5 4h5"/></symbol>
+  <symbol id="chatbox" viewBox="0 0 24 24"><path d="M4 4h16v13H9l-5 4Z"/></symbol>
+  <symbol id="refresh" viewBox="0 0 24 24"><path d="M4 9a8 8 0 0 1 15-1l1 2m0-6v6h-6M20 15a8 8 0 0 1-15 1l-1-2m0 6v-6h6"/></symbol>
+  <symbol id="more" viewBox="0 0 24 24"><path d="M5 12h.1M12 12h.1M19 12h.1"/></symbol>
+  <symbol id="copy" viewBox="0 0 24 24"><path d="M9 9h11v12H9ZM5 15H3V3h11v2"/></symbol>
+  <symbol id="shield" viewBox="0 0 24 24"><path d="m12 3 8 3v5q0 6-8 10-8-4-8-10V6zm-4 9 3 3 5-6"/></symbol>
+  <symbol id="branch" viewBox="0 0 24 24"><path d="M6 3v13a3 3 0 1 0 0 5 3 3 0 0 0 0-5Zm0 0q11 0 11-6m0-6a3 3 0 1 0 0 6 3 3 0 0 0 0-6Z"/></symbol>
+</svg>

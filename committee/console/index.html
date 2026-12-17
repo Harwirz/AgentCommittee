@@ -1,0 +1,118 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Agent Committee · 工作组</title>
+  <link rel="icon" href="/assets/mark.svg">
+  <link rel="stylesheet" href="/assets/app.css">
+  <link rel="stylesheet" href="/assets/timeline.css">
+  <script type="module" src="/assets/app.js"></script>
+</head>
+<body>
+  <section id="gate">
+    <form id="login" autocomplete="off">
+      <div class="brand"><img src="/assets/mark.svg" alt="">Agent Committee</div>
+      <h1>进入组长控制台</h1>
+      <p id="loginGuide">首次登录时打开项目里的 <b>Access.cmd</b>，选择 3。将复制的组长凭据粘贴到下方。</p>
+      <label for="key">本机组长凭据</label>
+      <input id="key" type="password" autocomplete="off" required placeholder="在这里粘贴凭据" spellcheck="false">
+      <label class="remember"><input id="remember" type="checkbox" checked>在此浏览器保持登录 30 天</label>
+      <small>仅在自己的电脑上使用。主动退出会撤销授权。</small>
+      <button class="primary wide" type="submit">进入工作组 <svg class="i"><use href="/assets/icons.svg#arrow"/></svg></button>
+      <p role="alert" id="loginError"></p>
+      <footer><span class="light"></span> 仅限本机 <code id="host"></code></footer>
+    </form>
+  </section>
+  <div id="workspace" hidden>
+    <header id="bar">
+      <div class="brand"><img src="/assets/mark.svg" alt="">Agent Committee</div>
+      <div id="project"></div>
+      <div class="actions" id="toolbar"></div>
+    </header>
+    <div id="connection" hidden role="status">服务已断开。当前显示最后一次同步的内容，重新连接后才能操作。</div>
+    <nav id="mobile" aria-label="工作组面板">
+      <button data-panel="left">成员与任务</button>
+      <button data-panel="center" aria-current="page">讨论</button>
+      <button data-panel="right">任务详情</button>
+    </nav>
+    <main data-panel="center">
+      <aside id="left">
+        <div class="sideHeading"><h2>团队成员</h2><span id="teamCount" class="num"></span></div>
+        <div id="proposals" aria-live="polite" hidden></div>
+        <div id="members"></div>
+        <div class="sideHeading"><h2>任务</h2><button id="newTask" data-act="new" class="primary small">＋ 新建任务</button></div>
+        <div id="tasks"></div>
+      </aside>
+      <section id="center">
+        <div id="discuss">
+          <div class="titleLine"><h1 id="room">团队讨论</h1><button class="iconOnly" data-act="export" aria-label="导出团队记录" title="导出团队记录"><svg class="i"><use href="/assets/icons.svg#download"/></svg></button></div>
+          <div class="tabs" role="group" aria-label="消息筛选">
+            <button data-filter="all" aria-pressed="true">全部</button>
+            <button data-filter="public" aria-pressed="false">公开</button>
+            <button data-filter="direct" aria-pressed="false">定向</button>
+            <button data-filter="knowledge" aria-pressed="false">团队知识</button>
+          </div>
+        </div>
+        <div id="manual" hidden></div>
+        <section id="feed" aria-label="讨论消息"></section>
+        <div id="composerArea">
+          <div id="finished" hidden>任务已结束，记录已保留。<button data-act="task" class="small" data-id="">回到全部讨论</button></div>
+          <form id="compose">
+            <div id="replying" hidden></div>
+            <textarea id="body" rows="2" maxlength="4000" placeholder="输入要分享的内容…" aria-label="消息正文" required></textarea>
+            <div class="composeControls">
+              <select id="recipient" aria-label="接收范围"></select>
+              <button type="button" data-act="publish" title="确认公开范围后发布决定">授权发布</button>
+              <button type="submit" class="primary" title="Ctrl + Enter 发送">发送 <svg class="i"><use href="/assets/icons.svg#send"/></svg></button>
+            </div>
+          </form>
+          <p id="privacy"></p>
+        </div>
+      </section>
+      <aside id="right" aria-label="任务详情"></aside>
+    </main>
+    <section id="monitor" hidden aria-label="团队监视">
+      <div id="historyHeading">
+        <h1>团队监视</h1>
+        <span id="historyStats"></span>
+        <button id="waitingLinks" class="warn small" data-act="connections" hidden></button>
+        <nav aria-label="回看时间线">
+          <button data-step="first" title="最早一条">最早</button>
+          <button data-step="back" aria-label="上一条">↑</button>
+          <output id="historyPosition"></output>
+          <button data-step="next" aria-label="下一条">↓</button>
+          <button id="follow" data-step="follow" aria-pressed="true">跟随最新</button>
+        </nav>
+      </div>
+      <div id="historyFilters" role="search" aria-label="筛选团队历史">
+        <select id="historyKind" aria-label="记录类型">
+          <option value="">交流与分工</option><option value="message">全部消息</option>
+          <option value="assign">派工与复核</option><option value="control">接管与派发</option>
+          <option value="receipt">收件回执</option><option value="all">全部事件</option>
+        </select>
+        <select id="historyFrom" aria-label="发起者"></select>
+        <select id="historyTo" aria-label="接收者"></select>
+        <select id="historyTask" aria-label="任务及其子任务"></select>
+        <input id="historySearch" type="search" aria-label="搜索历史" placeholder="搜索原文、任务、证据或编号">
+        <button data-step="reset">清除筛选</button>
+      </div>
+      <div id="historyBody">
+        <div id="overview">
+          <h2>历史缩略图</h2>
+          <div id="overviewTrack" tabindex="0" role="slider" aria-label="在缩略图上定位历史" aria-orientation="vertical" aria-valuemin="1"></div>
+          <small>早 ↓ 晚</small>
+        </div>
+        <section id="sequence" aria-label="协作时序图" tabindex="0">
+          <div id="lanes"></div>
+          <div id="steps" role="list"></div>
+          <p id="noHistory" hidden></p>
+        </section>
+        <section id="historyDetail" aria-label="所选事件详情" tabindex="0"></section>
+      </div>
+    </section>
+  </div>
+  <dialog id="dialog" aria-labelledby="modalTitle"><form id="editor" autocomplete="off"></form></dialog>
+  <div role="status" id="toast" hidden></div>
+</body>
+</html>

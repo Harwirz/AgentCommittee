@@ -1,0 +1,345 @@
+"""Shared transaction boundary for the leader, genuine MCP calls and simulations."""
+
+import re
+import secrets
+import time
+from pathlib import Path
+
+from . import binding, control, handoff, mail, native, probe, tasks
+from .adapters import ADAPTERS, timing
+from .authority import OWNER, require_chair
+from .config import Settings
+from .contracts import ADMIN as COMMON_ADMIN
+from .contracts import TOOLS as COMMON_TOOLS
+from .contracts import parse
+from .errors import require
+from .store import Store, encode, remember, scoped_write
+from .task_types import TASK_ADMIN, TASK_TOOLS
+
+ADMIN = COMMON_ADMIN | TASK_ADMIN
+TOOLS = COMMON_TOOLS | TASK_TOOLS
+
+
+class Team:
+    def __init__(self, path: Path, settings: Settings, *, clock=time.time, secret: bytes | None = None):
+        self.settings = settings
+        self.clock = clock
+        self.service_id = secrets.token_hex(4)
+        self.store = Store(path, settings, clock)
+        self._secret = secret or secrets.token_bytes(32)
+        with self.store.transaction() as db:
+            if mail.recover(db):
+                self.store.changed(db)
+            self._expire(db, self.clock())
+
+    def _validate(self, registry, action, params):
+        fields = parse(registry, action, params)
+        require(fields.pop("project_id") == self.settings.project_id, "project", "项目不匹配", 403)
+        rid = fields.pop("request_id")
+        available = {k: v for k, v in fields.items() if k not in ("ticket", "code")}
+        require(
+            not re.search(r"ac[ptlwbn]_[A-Za-z0-9_-]{12,}", encode([rid, available])),
+            "credential",
+            "请勿公开凭证",
+            422,
+        )
+        return rid, fields
+
+    def admin(self, action, params, *, operator=OWNER):
+        rid, data = self._validate(ADMIN, action, params)
+        with self.store.transaction() as db:
+            now = self.clock()
+            principal = require_chair(
+                operator,
+                project=self.settings.project_id,
+                action=action,
+                task=data.get("task_id"),
+                now=now,
+            )
+            self._expire(db, now)
+            code = binding.pairing_code(self._secret, self.settings.project_id, rid)
+            if action == "issue_entry":
+                ticket = handoff.entry_ticket(self._secret, self.settings.project_id, rid)
+
+            def execute():
+                if action in native.ACTIONS:
+                    return native.configure(self, db, now, action, data)
+                if action == "issue_entry":
+                    require(
+                        not native.link_for(db, data["agent_id"]),
+                        "linked",
+                        "原聊天已连线，无需本轮凭证",
+                    )
+                    return handoff.issue(db, now, self.settings, data, ticket)
+                if action == "probe":
+                    return probe.issue(db, now, self.settings, data["agent_id"], code)
+                if action == "issue_pair":
+                    return binding.issue(db, data["agent_id"], code, now + self.settings.pair_seconds)
+                if action == "unbind":
+                    return binding.revoke(db, data["agent_id"])
+                if action in ("hold", "resume", "pause", "resolve_delivery"):
+                    return control.admin(db, now, self.settings, action, data)
+                if action in TASK_ADMIN:
+                    return tasks.Tasks(db, now, self.settings).admin(action, data)
+                return self._post(db, now, "leader", action, data)
+
+            result = remember(db, principal, rid, [action, data], execute)
+            self.store.changed(db)
+            if action == "issue_entry":
+                return {**result, "prompt": handoff.prompt(self.settings.project_id, result, ticket)}
+            if action == "probe":
+                return {
+                    **result,
+                    "prompt": probe.prompt(self.settings.project_id, {**result, "code": code}),
+                }
+            if action == "issue_pair":
+                return {**result, "code": code}
+            return result
+
+    def call(self, action, params, *, identity=None):
+        if action == "connect":
+            return native.connect(self, identity, params)
+        if action == "disconnect":
+            return native.disconnect(self, identity, params)
+        rid, data = self._validate(TOOLS, action, params)
+        proof = data.pop("code" if action == "pair" else "ticket")
+        direct = action != "pair" and proof in (None, native.NATIVE)
+        if direct:
+            require(identity is not None, "native_identity", "请连接原聊天或使用单次凭证", 401)
+        initial_route = None
+        stop = time.monotonic() + data.get("wait_seconds", 0)
+        while True:
+            with self.store.transaction() as db:
+                now = self.clock()
+                self._expire(db, now)
+                if action == "pair":
+                    actor = binding.redeem(db, proof, now)
+                    result = {
+                        "agent_id": actor["id"],
+                        "project_id": self.settings.project_id,
+                        "binding_id": actor["binding_id"],
+                        "generation": actor["generation"],
+                        "mode": "manual",
+                        "control": actor["control"],
+                        "epoch": actor["epoch"],
+                    }
+                else:
+                    if direct:
+                        actor = native.authenticate(self, db, identity)
+                        route = tuple(
+                            actor[k] for k in ("binding_id", "generation", "epoch", "linked_at")
+                        )
+                        require(
+                            initial_route in (None, route), "control", "绑定或控制代次已变，请重新同步"
+                        )
+                        initial_route = route
+                    else:
+                        actor = binding.authenticate(db, proof, now)
+                    result = self._member_call(
+                        db, now, actor, action, rid, data, time.monotonic() < stop
+                    )
+                if result is not None:
+                    if direct:
+                        native.seen(db, actor, now, action)
+                        self.store.changed(db)
+                        return result
+                    auth = handoff.advance(db, actor, action, now, self.settings.ticket_seconds)
+                    self.store.changed(db)
+                    return {**result, **auth}
+            # A bounded long poll never holds a database lock while waiting.
+            time.sleep(min(0.2, max(0, stop - time.monotonic())))
+
+    def _member_call(self, db, now, actor, action, rid, data, waiting):
+        control.gate(db, actor, action)
+        handoff.check(db, actor, action, data)
+        if action == "sync":
+            return control.sync(db, actor)
+        if action == "get_task":
+            return tasks.detail(db, data["task_id"], actor["id"])
+        if action == "list_members":
+            return {
+                "members": [
+                    {"agent_id": r["id"], "available": r["control"] == "team"}
+                    for r in db.execute("SELECT id,control FROM members ORDER BY id")
+                ]
+            }
+
+        def execute():
+            if action == "read_inbox":
+                batch = mail.claim(db, actor, data["after"], data["limit"], now, data["only"])
+                if waiting and not batch["ids"]:
+                    return None
+                return batch
+            if action == "hold_self":
+                return control.hold(db, now, actor, actor["id"])
+            if action == "request_resume":
+                require(actor["control"] == "held", "state", "当前没有接管锁")
+                db.execute("UPDATE members SET resume_requested=1 WHERE id=?", (actor["id"],))
+                return {"control": "held", "requested": True}
+            if action == "set_busy":
+                db.execute("UPDATE members SET busy=? WHERE id=?", (data["busy"], actor["id"]))
+                return {"busy": data["busy"]}
+            if action in TASK_TOOLS:
+                return tasks.Tasks(db, now, self.settings).member(action, actor, data)
+            if action == "ack_message":
+                return mail.ack(db, actor, data["message_id"], now)
+            return self._post(db, now, actor["id"], action, data)
+
+        # Re-pairing must not execute a lost write twice. Bind receipts to the window,
+        # while rejecting reuse of that request ID by a different binding of the same member.
+        principal = "agent/" + actor["id"]
+        payload = scoped_write(actor["binding_id"], action, data)
+        result = remember(db, principal, rid, payload, execute)
+        if action == "hold_self":
+            current = binding.member(db, actor["id"])
+            require(
+                current["control"] == "held" and current["epoch"] == result["epoch"],
+                "control",
+                "旧接管回执已经失效，请先核实当前控制状态",
+            )
+        if action == "request_resume":
+            require(actor["control"] == "held", "state", "当前没有接管锁")
+        if action == "read_inbox" and result is not None:
+            require(result["epoch"] == actor["epoch"], "control", "收件凭证所属控制代次已改变")
+            messages = []
+            for i, mid in enumerate(result["ids"]):
+                row = db.execute(
+                    """SELECT m.*,d.position FROM messages m JOIN delivery d ON m.id=d.message_id
+                    WHERE m.id=? AND d.recipient=? AND d.state IN ('claimed','acked')
+                    AND d.generation=? AND d.epoch=?""",
+                    (mid, actor["id"], actor["generation"], actor["epoch"]),
+                ).fetchone()
+                require(
+                    row
+                    and (not row["expires"] or row["expires"] > now)
+                    and ("positions" not in result or result["positions"][i] == row["position"]),
+                    "stale",
+                    "本批次已失效，请重新领取",
+                )
+                if row["task_id"]:
+                    require(
+                        tasks.find(db, row["task_id"], actor["id"])["version"] == row["version"],
+                        "version",
+                        "任务已换版，请重新领取",
+                    )
+                messages.append(dict(row))
+            batch = {"cursor": result["cursor"], "messages": messages}
+            if not messages:
+                batch["note"] = (
+                    "本次没有匹配的待收消息。已领取和已确认内容不重复投递，请按 sync 核对未完成事项。"
+                )
+            return batch
+        return result
+
+    def _post(self, db, now, sender, action, data):
+        if action == "reply":
+            to, task_id, version = mail.reply_target(db, sender, data["reply_to"], now)
+            require(version == data["version"], "version", "需核对原消息版本")
+            if task_id:
+                tasks.current(db, task_id, version, sender)
+            return mail.enqueue(
+                db,
+                now,
+                sender,
+                to,
+                data["body"],
+                reply_to=data["reply_to"],
+                task_id=task_id,
+                version=version,
+                kind="reply",
+            )
+        if data["task_id"]:
+            task = tasks.current(db, data["task_id"], data["version"], sender)
+            require(
+                not task["parent_id"] or data["to"] in {"leader", task["reviewer"], task["assignee"]},
+                "audience",
+                "定向委派不可转至其他范围",
+                403,
+            )
+        else:
+            require(data["version"] is None, "task", "版本号必须关联任务")
+        return mail.enqueue(db, now, sender, **data)
+
+    def _expire(self, db, now):
+        if (
+            binding.expire(db, now)
+            + db.execute("DELETE FROM link_requests WHERE expires<=?", (now,)).rowcount
+            + mail.expire(db, now, self.settings.receipt_seconds)
+            + tasks.expire(db, now)
+        ):
+            self.store.changed(db)
+
+    def maintain(self):
+        with self.store.transaction() as db:
+            self._expire(db, self.clock())
+
+    def state(self):
+        with self.store.transaction(write=False) as db:
+            roster = []
+            project = dict(db.execute("SELECT * FROM project").fetchone())
+            now = self.clock()
+            for config in self.settings.members:
+                row = binding.member(db, config.agent_id)
+                link = native.public(db, row)
+                counts = {
+                    r[0]: r[1]
+                    for r in db.execute(
+                        "SELECT state,count(*) FROM delivery WHERE recipient=? GROUP BY state",
+                        (config.agent_id,),
+                    )
+                }
+                roster.append(
+                    {
+                        **config.model_dump(),
+                        "capabilities": ADAPTERS[config.adapter].capabilities(),
+                        "actual_model": "未核实",
+                        "native": link,
+                        "timing": timing(row, now, project["paused"], link),
+                        "review_entry": (row["ticket_scope"] or "").startswith("R-"),
+                        "entry_pending": (
+                            (
+                                row["ticket_scope"] == "sync"
+                                or (row["ticket_scope"] or "").startswith("R-")
+                            )
+                            and row["ticket_epoch"] == row["epoch"]
+                            and row["control"] == "team"
+                            and row["ticket_until"] > now
+                        ),
+                        "counts": counts,
+                        "probe": probe.status(db, row),
+                        **{
+                            k: row[k]
+                            for k in (
+                                "generation",
+                                "binding_id",
+                                "last_seen",
+                                "ticket_until",
+                                "code_until",
+                                "epoch",
+                                "control",
+                                "held_at",
+                                "busy",
+                                "resume_requested",
+                            )
+                        },
+                    }
+                )
+            return {
+                **project,
+                "title": self.settings.title,
+                "service_id": self.service_id,
+                "now": now,
+                "limits": {
+                    "max_rework": self.settings.max_rework,
+                    "max_depth": self.settings.max_depth,
+                    "timeout_minutes": self.settings.timeout_minutes,
+                    "pair_seconds": self.settings.pair_seconds,
+                    "receipt_seconds": self.settings.receipt_seconds,
+                },
+                "members": roster,
+                "link_requests": native.proposals(self, db, now),
+                "messages": [dict(r) for r in db.execute("SELECT * FROM messages ORDER BY seq")],
+                "deliveries": [dict(r) for r in db.execute("SELECT * FROM delivery")],
+                "timeline": [dict(r) for r in db.execute("SELECT * FROM timeline ORDER BY n")],
+                **tasks.snapshot(db),
+            }

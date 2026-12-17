@@ -1,0 +1,15 @@
+{
+  "project_id": "demo",
+  "title": "边界条件检查",
+  "port": 8765,
+  "members": [
+    {"agent_id":"codex", "adapter":"codex", "effort":"默认", "role":"协作成员"},
+    {"agent_id":"antigravity", "adapter":"antigravity", "effort":"默认", "role":"协作成员"}
+  ],
+  "pair_seconds": 300,
+  "ticket_seconds": 1800,
+  "receipt_seconds": 300,
+  "timeout_minutes": 120,
+  "max_rework": 2,
+  "max_depth": 4
+}

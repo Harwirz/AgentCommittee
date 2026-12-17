@@ -1,0 +1,18 @@
+{
+  "name": "agent-committee",
+  "version": "0.2.0",
+  "description": "在 Codex 和 Antigravity 的原聊天间直接协作。",
+  "skills": "./skills/",
+  "mcpServers": "./.mcp.json",
+  "interface": {
+    "displayName": "Agent Committee",
+    "shortDescription": "连接两段原聊天，直接收发消息并保留组长可见的记录。",
+    "category": "Productivity",
+    "defaultPrompt": ["打开团队监视", "连接我指定的 Antigravity 原聊天", "给同伴发消息"],
+    "brandColor":"#126653",
+    "capabilities": [
+      "Read",
+      "Write"
+    ]
+  }
+}

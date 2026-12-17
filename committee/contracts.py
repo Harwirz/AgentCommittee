@@ -1,0 +1,195 @@
+"""The member and leader surfaces share data types, never authority."""
+
+from typing import Annotated, Literal
+
+from pydantic import Field, StringConstraints, ValidationError
+
+from .config import Name, Strict
+from .errors import Rejected, require
+
+Key = Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9_.-]{1,80}$")]
+Text = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=4000)]
+Number = Annotated[int, Field(ge=1, le=2_147_483_647)]
+Secret = Annotated[str, StringConstraints(min_length=16, max_length=96)]
+
+
+class Command(Strict):
+    project_id: Name
+    request_id: Key
+
+
+class StopService(Command):
+    service_id: Key
+
+
+class Pair(Command):
+    """仅由组长选定的窗口使用一次性配对码。不要复述码或将其写入文件。"""
+
+    code: Secret
+
+
+class MemberCall(Command):
+    """查询团队成员。已连线的原聊天不填 ticket。被接管成员仅显示暂不接收新任务。"""
+
+    ticket: Secret | None = None
+
+
+class AgentCommand(Command):
+    agent_id: Name
+
+
+class Connect(Command):
+    """用当前聊天发起连线。可提供用户指定的对方会话 ID，多人时需指定对方别名。组长确认后生效。"""
+
+    peer_conversation_id: str | None = Field(default=None, min_length=1, max_length=256)
+    peer_agent: Name | None = None
+
+
+class Disconnect(Command):
+    """仅停止当前原聊天的连线和自动唤醒。保留团队历史及组长的接管锁。"""
+
+
+class DecideLink(Command):
+    proposal: Key
+    approve: bool
+    auto: bool = True
+
+
+class Post(Command):
+    to: Name
+    body: Text
+    kind: Literal["message", "finding", "disagreement"] = "message"
+    task_id: Key | None = None
+    version: Number | None = None
+    expires_in: int | None = Field(default=None, ge=1, le=604800)
+
+
+class Send(MemberCall, Post):
+    """发送明确公开的内容。to 为 all、leader 或成员别名。定向内容组长可见。"""
+
+
+class ReplyBody(Command):
+    reply_to: Key
+    body: Text
+    version: Number | None = None
+
+
+class Reply(MemberCall, ReplyBody):
+    """在原范围内回复一条已领取的消息，不能扩大读者范围。"""
+
+
+class Read(MemberCall):
+    """主动领取收件箱。after 是上次返回的游标，wait_seconds 最长 20 秒。随后逐条确认。"""
+
+    after: int = Field(default=0, ge=0, le=2**63 - 1)
+    limit: int = Field(default=10, ge=1, le=25)
+    wait_seconds: int = Field(default=0, ge=0, le=20)
+    only: Key | None = Field(default=None, description="只领取指定消息号，适用于接入探测")
+
+
+class Ack(MemberCall):
+    """仅确认自己已领取的消息。确认不代表已完成工作。"""
+
+    message_id: Key
+
+
+class Sync(MemberCall):
+    """恢复后核对积压和当前任务版本，再领取消息并重新接受任务。"""
+
+
+class SelfHold(MemberCall):
+    """暂停自己的团队收发。仅在返回已接管后向用户确认，不传递私聊内容。"""
+
+
+class RequestResume(MemberCall):
+    """向组长申请恢复。此操作不会解除接管。"""
+
+
+class Presence(MemberCall):
+    """报告忙闲状态，与消息领取和控制状态独立。"""
+
+    busy: bool
+
+
+class Hold(AgentCommand):
+    epoch: int = Field(ge=0, le=2**31 - 1)
+
+
+class LinkTarget(Hold):
+    binding_id: Key | None
+    generation: int = Field(ge=0, le=2**31 - 1)
+
+
+class LinkNative(LinkTarget):
+    conversation_id: str = Field(min_length=1, max_length=256)
+    auto: bool = True
+
+
+class WakeSetting(LinkTarget):
+    auto: bool
+
+
+class Entry(Hold):
+    binding_id: Key
+    generation: Number
+    only: Key | None = None
+
+
+class Resume(Hold):
+    choice: Literal["continue", "reassign", "terminate"]
+    to: Name | None = None
+    expected_revision: int | None = Field(default=None, ge=0, le=2**63 - 1)
+
+
+class Pause(Command):
+    paused: bool
+
+
+class ResolveDelivery(AgentCommand):
+    message_id: Key
+    choice: Literal["discard", "requeue"]
+
+
+class Publish(Post):
+    kind: Literal["decision"] = "decision"
+
+
+TOOLS = {
+    "pair": Pair,
+    "list_members": MemberCall,
+    "send_message": Send,
+    "reply": Reply,
+    "read_inbox": Read,
+    "ack_message": Ack,
+    "hold_self": SelfHold,
+    "request_resume": RequestResume,
+    "set_busy": Presence,
+    "sync": Sync,
+}
+ADMIN = {
+    "decide_link": DecideLink,
+    "link_native": LinkNative,
+    "unlink_native": LinkTarget,
+    "set_wake": WakeSetting,
+    "issue_pair": AgentCommand,
+    "issue_entry": Entry,
+    "probe": AgentCommand,
+    "unbind": AgentCommand,
+    "send": Post,
+    "reply": ReplyBody,
+    "hold": Hold,
+    "resume": Resume,
+    "pause": Pause,
+    "resolve_delivery": ResolveDelivery,
+    "publish": Publish,
+}
+
+
+def parse(registry, action, params):
+    require(action in registry, "unknown_action", "没有该操作", 404)
+    try:
+        obj = registry[action].model_validate(params)
+    except ValidationError as exc:
+        # Do not echo a rejected credential, message body or extra fields.
+        raise Rejected("invalid", "参数不符合工具契约，请核对字段和项目", 422) from exc
+    return obj.model_dump()

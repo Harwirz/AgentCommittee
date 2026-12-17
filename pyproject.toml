@@ -1,0 +1,42 @@
+[build-system]
+requires = ["setuptools==81.0.0", "wheel==0.46.3"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "agent-committee"
+version = "0.2.0"
+description = "Local, explicit team collaboration for user-selected native sessions"
+requires-python = ">=3.10"
+dependencies = [
+  "fastapi==0.162.5",
+  "mcp==1.30.0",
+  "uvicorn==0.54.0",
+  "pydantic==2.14.4",
+  "httpx==0.28.1",
+  "anyio==4.13.0",
+  "starlette==1.7.0",
+  "cryptography==48.0.0",
+  "psutil==7.2.2; sys_platform == 'win32'",
+  "pywin32==312; sys_platform == 'win32'",
+]
+
+[project.optional-dependencies]
+dev = ["pytest==9.2.0", "ruff==0.17.7", "playwright==1.66.0"]
+
+[tool.setuptools]
+packages = ["committee"]
+
+[tool.setuptools.package-data]
+committee = ["schema/*.sql", "console/*.html", "console/*.css", "console/*.js", "console/*.svg"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-ra --strict-markers"
+markers = ["browser: uses a locally installed Chromium browser"]
+
+[tool.ruff]
+line-length = 104
+target-version = "py310"
+
+[tool.ruff.lint]
+select = ["E4", "E7", "E9", "F", "I", "B", "UP", "SIM"]

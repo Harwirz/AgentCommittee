@@ -1,0 +1,39 @@
+{
+  "mode": "simulation",
+  "version": "0.2.0",
+  "roles": [
+    {
+      "assignee": "codex",
+      "reviewer": "antigravity",
+      "task_id": "T-506ef17aca1a",
+      "version": 2,
+      "before": "before · 4/5 · mean([]) → ZeroDivisionError",
+      "after": "after · 5/5 · mean([]) → ValueError",
+      "review": "review · 5/5 · mean([]) → ValueError",
+      "state": "completed"
+    },
+    {
+      "assignee": "antigravity",
+      "reviewer": "codex",
+      "task_id": "T-b670b1d18673",
+      "version": 2,
+      "before": "before · 4/5 · mean([]) → ZeroDivisionError",
+      "after": "after · 5/5 · mean([]) → ValueError",
+      "review": "review · 5/5 · mean([]) → ValueError",
+      "state": "completed"
+    }
+  ],
+  "completed": 6,
+  "results": 8,
+  "reviews": [
+    "return",
+    "pass",
+    "pass",
+    "pass",
+    "return",
+    "pass",
+    "pass",
+    "pass"
+  ],
+  "confirmed": 48
+}

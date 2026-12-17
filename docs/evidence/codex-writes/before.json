@@ -1,0 +1,47 @@
+{
+  "count": 5,
+  "passed": 4,
+  "checks": [
+    {
+      "values": [
+        1,
+        2
+      ],
+      "expected": 1.5,
+      "actual": 1.5,
+      "ok": true
+    },
+    {
+      "values": [
+        7
+      ],
+      "expected": 7,
+      "actual": 7.0,
+      "ok": true
+    },
+    {
+      "values": [
+        -3,
+        1
+      ],
+      "expected": -1,
+      "actual": -1.0,
+      "ok": true
+    },
+    {
+      "values": [
+        0,
+        0
+      ],
+      "expected": 0,
+      "actual": 0.0,
+      "ok": true
+    },
+    {
+      "values": [],
+      "expected": "ValueError",
+      "actual": "ZeroDivisionError",
+      "ok": false
+    }
+  ]
+}

@@ -1,0 +1,143 @@
+"""Durable per-recipient delivery. Call only inside the caller's transaction."""
+
+import secrets
+
+from .errors import require
+
+
+def uid(prefix):
+    return prefix + "-" + secrets.token_hex(6)
+
+
+def next_position(db):
+    db.execute("UPDATE project SET queue_head=queue_head+1")
+    return db.execute("SELECT queue_head FROM project").fetchone()[0]
+
+
+def enqueue(
+    db,
+    now,
+    sender,
+    to,
+    body,
+    *,
+    kind="message",
+    reply_to=None,
+    task_id=None,
+    version=None,
+    expires_in=None,
+):
+    members = {r["id"] for r in db.execute("SELECT id FROM members")}
+    require(to in members | {"leader", "all"} and to != sender, "recipient", "指定其他成员或全组", 422)
+    targets = members - {sender} if to == "all" else members & {to}
+    mid = uid("M")
+    db.execute(
+        """INSERT INTO messages(id,sent_at,sender,audience,kind,body,reply_to,task_id,version,expires,sender_generation)
+        VALUES(?,?,?,?,?,?,?,?,?,?,(SELECT generation FROM members WHERE id=?))""",
+        (
+            mid,
+            now,
+            sender,
+            to,
+            kind,
+            body,
+            reply_to,
+            task_id,
+            version,
+            now + expires_in if expires_in else None,
+            sender,
+        ),
+    )
+    position = next_position(db)
+    db.executemany(
+        "INSERT INTO delivery(message_id,recipient,position) VALUES(?,?,?)",
+        [(mid, r, position) for r in targets],
+    )
+    return {"message_id": mid, "delivery_status": "queued" if targets else "leader_visible"}
+
+
+def reply_target(db, actor, message_id, now):
+    msg = db.execute("SELECT * FROM messages WHERE id=?", (message_id,)).fetchone()
+    require(msg, "message", "消息不可用", 404)
+    require(not msg["expires"] or msg["expires"] > now, "expired", "消息已过期")
+    if actor != "leader":
+        receipt = db.execute(
+            """SELECT d.state FROM delivery d JOIN members m ON m.id=d.recipient
+            WHERE message_id=? AND recipient=? AND d.generation=m.generation""",
+            (message_id, actor),
+        ).fetchone()
+        require(receipt and receipt["state"] in ("claimed", "acked"), "audience", "无权回复该消息", 403)
+    if msg["audience"] == "all":
+        target = "all"
+    elif actor == msg["sender"]:
+        target = msg["audience"]
+    else:
+        target = msg["sender"]
+    return target, msg["task_id"], msg["version"]
+
+
+def recover(db):
+    return db.execute("""UPDATE delivery SET state='uncertain',note='服务重启，先核对接收情况'
+                      WHERE state IN ('delivering','claimed')""").rowcount
+
+
+def expire(db, now, receipt_seconds):
+    changed = db.execute(
+        """UPDATE delivery SET state=CASE WHEN state='queued' THEN 'invalid' ELSE 'uncertain' END,note='已过期'
+        WHERE state IN ('queued','claimed','delivering')
+        AND message_id IN (SELECT id FROM messages WHERE expires<=?)""",
+        (now,),
+    ).rowcount
+    return (
+        changed
+        + db.execute(
+            """UPDATE delivery SET state='uncertain',note='超过回执期限，请核实'
+        WHERE (state='claimed' AND claimed_at<=?) OR (state='delivering' AND notified_at<=?)""",
+            (now - receipt_seconds, now - receipt_seconds),
+        ).rowcount
+    )
+
+
+def claim(db, actor, after, limit, now, only=None):
+    rows = db.execute(
+        """SELECT m.id,d.position FROM delivery d JOIN messages m ON m.id=d.message_id
+        LEFT JOIN tasks t ON t.id=m.task_id
+        WHERE d.recipient=? AND (d.state='queued' OR
+            (d.state='delivering' AND d.generation=? AND d.epoch=?))
+        AND d.position>? AND (m.expires IS NULL OR m.expires>?)
+        AND (? IS NULL OR m.id=?) AND (m.task_id IS NULL OR m.version=t.version)
+        ORDER BY d.position LIMIT ?""",
+        (actor["id"], actor["generation"], actor["epoch"], after, now, only, only, limit),
+    ).fetchall()
+    db.executemany(
+        """UPDATE delivery SET state='claimed',generation=?,epoch=?,claimed_at=?
+        WHERE message_id=? AND recipient=? AND state IN ('queued','delivering')""",
+        [(actor["generation"], actor["epoch"], now, m["id"], actor["id"]) for m in rows],
+    )
+    return {
+        "ids": [m["id"] for m in rows],
+        "cursor": rows[-1]["position"] if rows and not only else after,
+        "epoch": actor["epoch"],
+        "positions": [m["position"] for m in rows],
+    }
+
+
+def ack(db, actor, mid, now):
+    receipt = db.execute(
+        """SELECT * FROM delivery WHERE message_id=? AND recipient=?""", (mid, actor["id"])
+    ).fetchone()
+    require(
+        receipt
+        and receipt["generation"] == actor["generation"]
+        and receipt["claimed_at"] is not None
+        and receipt["state"] in ("claimed", "acked", "uncertain"),
+        "receipt",
+        "不能确认其他窗口或尚未领取的消息",
+        403,
+    )
+    db.execute(
+        """UPDATE delivery SET state='acked',acked_at=COALESCE(acked_at,?)
+        WHERE message_id=? AND recipient=?""",
+        (now, mid, actor["id"]),
+    )
+    return {"message_id": mid, "delivery_status": "acked"}

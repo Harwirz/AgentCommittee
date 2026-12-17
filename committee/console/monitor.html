@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>团队监视</title>
+<style>
+:root{color-scheme:light dark;--bg:#fff;--ink:#162e28;--muted:#566e68;--accent:#126653;--line:#d8e5e0;--accent-ink:white}
+@media(prefers-color-scheme:dark){:root{--bg:#17241f;--ink:#e8f4f0;--muted:#aec3ba;--line:#324b40;--accent:#96e8c7;--accent-ink:#0b3529}}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:14px/1.65 "Segoe UI","Microsoft YaHei",sans-serif}
+main{max-width:520px;margin:auto;padding:clamp(16px,6vw,32px)}.brand{display:flex;gap:10px;font-weight:600;align-items:center}
+.brand svg{width:30px;height:30px}h1{font-size:24px;letter-spacing:.02em;margin:24px 0 4px}p{margin:0 0 18px;color:var(--muted)}
+a{color:inherit}#open{font-weight:600;display:flex;justify-content:center;gap:12px;align-items:center;background:var(--accent);color:var(--accent-ink);text-decoration:none;border-radius:9px;padding:10px 12px}
+#open:hover{opacity:.9}footer{margin-top:20px;padding-top:16px;border-top:1px solid var(--line);font-size:12px;color:var(--muted)}
+footer a{display:block;font-family:Consolas,monospace;overflow-wrap:anywhere;margin-top:4px}
+</style>
+</head>
+<body>
+<main>
+<div class="brand">__MARK__ Agent Committee</div>
+<h1>团队监视</h1>
+<p>查看原聊天之间的消息与回执，跟进任务，或随时接管协作。</p>
+<a id="open" href="__URL__" target="_blank" rel="noreferrer noopener">打开监视页 <span aria-hidden="true">↗</span></a>
+<footer><span id="note">仅在本机打开，组长权限由浏览器验证。</span>
+<a id="local" href="__URL__" target="_blank" rel="noreferrer noopener">__URL__</a></footer>
+</main>
+<script>
+'use strict';
+const address=document.getElementById('local').href;
+const note=document.getElementById('note');
+let bridge=false,hostOrigin='*',nextId=1,timer;
+const send=message=>window.parent.postMessage({jsonrpc:'2.0',...message},hostOrigin);
+function hint(){note.textContent='若未打开，请用浏览器访问下方本机地址。';}
+if(window.parent!==window) {
+  window.addEventListener('message',event=>{
+    if(event.source!==window.parent || (hostOrigin!=='*' && event.origin!==hostOrigin))return;
+    const msg=event.data;
+    if(msg?.jsonrpc!=='2.0')return;
+    if(msg.id===1 && msg.result?.protocolVersion && !bridge){
+      if(event.origin!=='null')hostOrigin=event.origin;
+      bridge=true;
+      send({method:'ui/notifications/initialized',params:{}});
+      send({method:'ui/notifications/size-changed',params:{height:document.querySelector('main').offsetHeight}});
+    } else if(msg.id===nextId && nextId>1){
+      clearTimeout(timer);
+      if(msg.error || msg.result?.isError)hint();
+    } else if(msg.method==='ui/resource-teardown'){
+      send({id:msg.id,result:{}});
+    }
+  });
+  send({id:1,method:'ui/initialize',params:{appInfo:{name:'Agent Committee',version:'__VERSION__'},appCapabilities:{},protocolVersion:'2026-01-26'}});
+  document.getElementById('open').addEventListener('click',event=>{
+    if(!bridge)return;
+    event.preventDefault();
+    send({id:++nextId,method:'ui/open-link',params:{url:address}});
+    clearTimeout(timer);timer=setTimeout(hint,3000);
+  });
+}
+</script>
+</body>
+</html>

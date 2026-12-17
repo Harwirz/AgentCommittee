@@ -1,0 +1,5 @@
+# Only for this test workspace. Discovery grants no access.
+[mcp_servers.agentcommittee]
+url = "http://127.0.0.1:8765/mcp"
+enabled = true
+required = false
