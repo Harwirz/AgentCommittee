@@ -13,8 +13,50 @@ import pytest
 from committee import bridge, codex_route, desktop, wake, web
 from committee.config import Settings
 from committee.core import Team
+from committee.errors import Rejected
 from committee.simulation import lead
+from tests.support import serve
 from tests.test_native import call, link, member_info
+
+
+def test_check_wake_is_self_only_before_binding_without_receipts(tmp_path, monkeypatch):
+    with serve(tmp_path / "self.db") as (team, client):
+        existing = link(team, "codex")
+        lead(team, "send", to="codex", body="existing")
+        wake.finish(team, wake.reserve(team, "codex"), False)
+        candidate = str(uuid4())
+        before = team.state()
+        seen = []
+        monkeypatch.setattr(desktop, "codex_program", lambda: "test-only")
+        monkeypatch.setattr(codex_route, "lookup", lambda _, uid: seen.append(uid) or "local")
+
+        def check(**args):
+            reply = client.post(
+                "/mcp",
+                headers={"Authorization": "", "Accept": "application/json, text/event-stream"},
+                json={
+                    "jsonrpc": "2.0",
+                    "id": 1,
+                    "method": "tools/call",
+                    "params": {
+                        "name": "check_wake",
+                        "arguments": args,
+                        "_meta": {"threadId": candidate},
+                    },
+                },
+            )
+            return reply.raise_for_status().json()["result"]
+
+        assert check()["isError"] and not seen
+        monkeypatch.setattr(desktop, "client_type", lambda *_: "codex")
+        assert check(conversation_id=existing.target)["isError"] and not seen
+        result = check()
+        assert result["structuredContent"]["route"] == "local"
+        assert candidate not in str(result) and existing.target not in str(result)
+        assert seen == [candidate]
+        after = team.state()
+        for key in ("revision", "members", "deliveries", "timeline", "link_requests"):
+            assert before[key] == after[key]
 
 
 def exchange(target, reply):
@@ -180,6 +222,42 @@ def test_control_changed_between_check_and_dispatch(route):
     lead(team, "set_wake", auto=False, **member_info(team, "codex"))
     driver.tick()
     assert not driver.checks and not route.commands
+
+
+def test_explicit_replacement_only_after_leader_reconciles_old_attempt(route):
+    team, driver = route.team, route.driver
+    old = route.identity
+    new = desktop.Identity("codex", str(uuid4()))
+    peer = link(team, "antigravity", auto=False)
+    mid = call(team, peer, "send_message", to="codex", body="old")["message_id"]
+    wake.finish(team, wake.reserve(team, "codex"), False)
+    before = team.state()
+    proposal = call(team, new, "connect")["proposal"]
+    with pytest.raises(Rejected, match="解绑"):
+        lead(team, "decide_link", proposal=proposal, approve=True)
+    assert team.state()["deliveries"] == before["deliveries"]
+    lead(team, "resolve_delivery", agent_id="codex", message_id=mid, choice="discard")
+    lead(team, "unbind", agent_id="codex")
+    with pytest.raises(Rejected):
+        call(team, old, "sync")
+    with pytest.raises(Rejected):
+        lead(team, "decide_link", proposal=proposal, approve=True)
+    proposal = call(team, new, "connect")["proposal"]
+    lead(team, "decide_link", proposal=proposal, approve=True)
+    assert call(team, new, "read_inbox")["messages"] == []
+    assert member_info(team, "antigravity")["binding_id"] == before["members"][1]["binding_id"]
+    route.status = "local"
+    driver.tick()
+    assert not route.commands
+    fresh = call(team, peer, "send_message", to="codex", body="new")["message_id"]
+    driver.tick()
+    assert len(route.commands) == 1 and route.commands[0][2] == new.target
+    assert mid not in str(route.commands) and fresh in str(route.commands)
+    with pytest.raises(Rejected):
+        call(team, old, "read_inbox", only=fresh)
+    assert call(team, new, "read_inbox", only=fresh)["messages"][0]["body"] == "new"
+    call(team, new, "ack_message", message_id=fresh)
+    assert [d["state"] for d in team.state()["deliveries"]] == ["invalid", "acked"]
 
 
 @pytest.mark.parametrize(

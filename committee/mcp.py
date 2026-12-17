@@ -8,7 +8,7 @@ from mcp.server.lowlevel import Server
 from mcp.server.streamable_http_manager import StreamableHTTPSessionManager
 from mcp.server.transport_security import TransportSecuritySettings
 
-from . import __version__, desktop, monitor, native
+from . import __version__, codex_route, desktop, monitor, native
 from .core import TOOLS, Team
 from .errors import Rejected
 from .protocol import COMMANDS, MemberPort
@@ -39,6 +39,14 @@ def transport(team: Team):
         )
     )
 
+    catalog.append(
+        types.Tool(
+            name="check_wake",
+            description="只读检查当前 Codex 原聊天能否被本机队列定位。无需绑定，不发通知、不收件，不接受其他聊天的 ID。",
+            inputSchema={"type": "object", "properties": {}, "additionalProperties": False},
+            annotations=types.ToolAnnotations(readOnlyHint=True),
+        )
+    )
     catalog.append(monitor.register(server, team.settings))
 
     @server.list_tools()
@@ -61,7 +69,7 @@ def transport(team: Team):
                     "service_id": team.service_id,
                 }
             identity = None
-            if name in {"connect", "disconnect"} or (
+            if name in {"connect", "disconnect", "check_wake"} or (
                 name in TOOLS and name != "pair" and arguments.get("ticket") in (None, native.NATIVE)
             ):
                 ctx = server.request_context
@@ -72,6 +80,23 @@ def transport(team: Team):
                     team.settings.port,
                     meta,
                 )
+            if name == "check_wake":
+                if arguments or identity.source != "codex":
+                    raise Rejected("invalid", "只能在 Codex 桌面端原聊天中无参数检查", 422)
+                program = await anyio.to_thread.run_sync(desktop.codex_program)
+                route = "offline"
+                if program:
+                    route = await anyio.to_thread.run_sync(codex_route.lookup, program, identity.target)
+                return {
+                    "service_id": team.service_id,
+                    "route": route,
+                    "message": {
+                        "local": "本机能定位当前聊天。未发送通知，实际唤醒仍需回执核实。",
+                        "not_local": "本机找不到当前聊天。请确认创建时选择了此电脑和本地项目。",
+                        "offline": "未找到本机 Codex 桌面程序。",
+                        "check_failed": "本机检查未完成，暂时无法确认自动通知能力。",
+                    }[route],
+                }
             return await anyio.to_thread.run_sync(
                 partial(members.call, name, arguments, identity=identity)
             )

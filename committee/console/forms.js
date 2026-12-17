@@ -121,6 +121,8 @@ function memberData(m,s) {
 export function diagnostics(s,member=null) {
   const intro=`<p>${esc(s.id)} · 本次服务编号 <b>${esc(s.service_id)}</b></p><code class="endpoint">${esc(location.origin)}/mcp</code>
     ${button('checkPrompt','复制连接检查指令','copy')}
+    ${(!member||member.adapter==='codex')?button('wakePrompt','复制 Codex 唤醒检查指令','copy'):''}
+    ${(!member||member.adapter==='codex')?'<p class="note">换聊天前，可在候选 Codex 聊天里检查本机能否定位它。不会更改已有连线或发出测试消息。</p>':''}
     <p class="note">用插件发起连线，或在成员卡片填入原聊天 ID。忙碌时新消息排到下一轮。未确认的投递不会自动重发。</p>`;
   return panel(member?'成员接入管理':'连接诊断',intro+(member?[member]:s.members).map(m=>memberData(m,s)).join('')+
     `<small>任务超时 ${s.limits.timeout_minutes} 分钟 · 回执期限 ${s.limits.receipt_seconds} 秒 · 最大委派深度 ${s.limits.max_depth} · 接入实测见 docs/compatibility.md</small>`);

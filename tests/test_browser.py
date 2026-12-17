@@ -82,7 +82,12 @@ def test_codex_binding_and_live_reachability_are_separate(browser, tmp_path):
         dialog = page.locator("#dialog")
         assert "本机找不到目标聊天" in dialog.inner_text()
         assert "空闲唤醒 已启用" not in dialog.inner_text()
-        page.keyboard.press("Escape")
+        page.evaluate(
+            "Object.defineProperty(navigator,'clipboard',{value:{writeText:t=>window.tmp=t}})"
+        )
+        dialog.get_by_role("button", name="复制 Codex 唤醒检查指令").click()
+        dialog.wait_for(state="hidden")
+        assert "check_wake" in page.evaluate("window.tmp")
         assert identity.target not in page.content()
         # Recreate an earlier attempt from the version without preflight.
         wake.finish(team, wake.reserve(team, "codex"), False)

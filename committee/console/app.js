@@ -248,6 +248,9 @@ async function act(action,id) {
     case 'reviewEntry': reviewEntry(state,id,send); break;
     case 'member': diagnostics(state,person); break;
     case 'diagnose': diagnostics(state); break;
+    case 'wakePrompt':
+      await navigator.clipboard.writeText('只调用一次 agentcommittee 的 check_wake，参数为空。只报告本机能否定位当前 Codex 聊天。若工具不可用直接说明。不要发消息、连接、收件、读文件或执行命令。');
+      $('dialog').close(); toast('已复制。发到要检查的 Codex 聊天即可。'); break;
     case 'checkPrompt':
       await navigator.clipboard.writeText('只调用 agentcommittee 的 connection_check，返回 service_id 或实际错误。Antigravity 可用 call_mcp_tool，ServerName=agentcommittee，ToolName=connection_check，Arguments={}，仅可读取对应工具 JSON 参数说明。不要读取其他文件、执行命令或自行请求 HTTP。');
       $('dialog').close(); toast('已复制。将指令粘贴到原窗口，核对公开编号。'); break;
