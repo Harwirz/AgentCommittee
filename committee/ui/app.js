@@ -1,7 +1,7 @@
 import {$,label,esc,icon,mini,opt,roster,done,renderBar,renderSide,renderFeed,renderDetail,updateSeen} from './views.js';
 import {taskForm,manageTask,publishForm,diagnostics,memberAction,issues,resolveItem,reviewEntry} from './forms.js';
 import {authorize,enroll,logout,watchLogout} from './access.js';
-import {renderLines,renderList,approve,lineAction,deliveryDetails} from './lines.js';
+import {renderLines,renderList,approve,lineAction,deliveryDetails,refreshDelivery} from './lines.js';
 
 let state=null, selected='', filter='all', quote=null, connection=null, offline=false;
 let timer, writing=false, pending=null;
@@ -85,6 +85,7 @@ function render(jump=false) {
   renderLines(state);
   renderSide(state,selected);
   renderFeed(state,selected,filter,jump);
+  refreshDelivery(state);
   renderDetail(state,selected);
   renderComposer();
 }

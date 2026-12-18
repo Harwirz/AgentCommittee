@@ -571,6 +571,59 @@ def test_remember_browser_after_exit_and_service_restart(browser, tmp_path):
             context.close()
 
 
+def test_browser_release_sends_one_number_and_shows_the_original_chat_receipt(
+    browser, tmp_path, monkeypatch
+):
+    from committee import bridge, codex_route, desktop
+    from committee.config import Settings
+    from tests.test_native import call, link
+
+    commands = []
+    monkeypatch.setattr(desktop, "codex_program", lambda: "test-only")
+    monkeypatch.setattr(codex_route, "lookup", lambda *_: "local")
+    monkeypatch.setattr(wake, "_dispatch", lambda _, args, **kw: commands.append(args) or "sent")
+    # make_app supplies the live test team's line registry. Neither external
+    # executable nor a real chat is involved.
+    driver = bridge.Driver(SimpleNamespace(settings=Settings()), tmp_path)
+    with serve(tmp_path / "approval-wake.db", driver=driver) as (team, leader):
+        recipient = link(team, "codex")
+        peer = link(team, "antigravity", auto=False)
+        page, errors = login(browser, team, leader)
+        page.select_option("#approvalMode", "manual")
+        page.locator("#approvalTab").wait_for()
+        first, second = [
+            call(team, peer, "send_message", to="codex", body=body)["message_id"]
+            for body in ("正文只在收件时读取", "驳回的消息")
+        ]
+        page.locator("#approvalCount").get_by_text("2", exact=True).wait_for()
+        assert not commands and not team.state()["deliveries"]
+        page.locator(f'[data-message="{second}"] [data-act=rejectMessage]').click()
+        page.locator(f'[data-message="{second}"]').get_by_text("已驳回", exact=False).wait_for()
+        assert not commands
+        item = page.locator(f'[data-message="{first}"]')
+        item.locator("[data-act=approveMessage]").click()
+        item.get_by_text("已进入 Codex 提示队列", exact=False).wait_for()
+        page.locator("#members").get_by_text("通常无需点「引导」", exact=False).wait_for()
+        assert commands == [
+            ["queue", "--thread", recipient.target, "--message", wake.reminder("demo", first)]
+        ]
+        item.locator("[data-act=delivery]").click()
+        dialog = page.locator("#dialog")
+        assert "已进入 Codex 提示队列" in dialog.inner_text()
+        assert "等待工具许可" in dialog.inner_text()
+        received = call(team, recipient, "read_inbox", only=first)
+        assert [m["id"] for m in received["messages"]] == [first]
+        item.get_by_text("已领取", exact=False).wait_for()
+        dialog.get_by_text("已领取", exact=False).wait_for()
+        call(team, recipient, "ack_message", message_id=first)
+        item.get_by_text("已确认", exact=False).wait_for()
+        dialog.get_by_text("放行至确认", exact=False).wait_for()
+        assert "已确认" in dialog.inner_text() and "等待工具许可" not in dialog.inner_text()
+        page.keyboard.press("Escape")
+        assert not errors and len(commands) == 1
+        page.close()
+
+
 def test_message_approval_queue_and_history(browser, tmp_path):
     from tests.test_lines import endpoint
 

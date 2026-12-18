@@ -355,7 +355,13 @@ class Team:
             "members": roster,
             "link_requests": native.proposals(self, db, now),
             "messages": approvals.history(db),
-            "deliveries": [dict(r) for r in db.execute("SELECT * FROM delivery")],
+            "deliveries": [
+                dict(r)
+                for r in db.execute(
+                    """SELECT d.*,w.status AS wake_status FROM delivery d
+                       LEFT JOIN native_wakes w USING(message_id,recipient,position)"""
+                )
+            ],
             "timeline": [dict(r) for r in db.execute("SELECT * FROM timeline ORDER BY n")],
             **tasks.snapshot(db),
         }

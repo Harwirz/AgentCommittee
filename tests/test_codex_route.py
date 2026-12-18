@@ -189,6 +189,100 @@ def test_local_route_dispatches_exactly_once_after_check(route):
     assert team.state()["deliveries"][0]["acked_at"] is None
 
 
+def test_pending_lookup_failure_recovers_once_without_another_send(route):
+    team = route.team
+    now = [team.clock()]
+    team.clock = lambda: now[0]
+    route.status = "check_failed"
+    route.driver.tick()
+    now[0] += 60
+    route.driver.tick()
+    assert len(route.lookups) == 1  # no work, no recurring process
+    mid = lead(team, "send", to="codex", body="after-check")["message_id"]
+    route.driver.tick()
+    assert len(route.lookups) == 2 and not route.commands
+    route.status = "local"
+    now[0] += 2
+    route.driver.tick()
+    assert not route.commands
+    now[0] += 2
+    route.driver.tick()
+    now[0] += 40
+    route.driver.tick()
+    assert len(route.commands) == 1 and mid in route.commands[0][-1]
+
+
+def test_approved_message_waits_out_a_long_turn_and_only_original_chat_can_read_once(route):
+    team = route.team
+    now = [team.clock()]
+    team.clock = lambda: now[0]
+    route.status = "local"
+    sender = link(team, "antigravity", auto=False)
+    lead(team, "set_approval_mode", mode="manual", expected_revision=0)
+    first, second = [
+        call(team, sender, "send_message", to="codex", body=body)["message_id"]
+        for body in ("private test payload", "rejected test payload")
+    ]
+    route.driver.tick()
+    assert not route.commands and not team.state()["deliveries"]
+    lead(team, "decide_message", message_id=second, approve=False)
+    lead(team, "decide_message", message_id=first, approve=True)
+    route.driver.tick()
+    assert len(route.commands) == 1
+    assert first in route.commands[0][-1] and "payload" not in str(route.commands)
+    assert team.state()["deliveries"][0]["wake_status"] == "sent"
+    now[0] += 360
+    team.maintain()
+    assert team.state()["deliveries"][0]["wake_status"] == "awaiting_read"
+    assert not call(team, route.identity, "read_inbox")["messages"]
+    assert not call(team, sender, "read_inbox", only=first)["messages"]
+    assert not call(team, route.identity, "read_inbox", only=second)["messages"]
+    later = lead(team, "send", to="codex", body="later")["message_id"]
+    route.driver.tick()
+    assert len(route.commands) == 1
+    batch = call(team, route.identity, "read_inbox", only=first)
+    assert [m["id"] for m in batch["messages"]] == [first]
+    assert team.state()["deliveries"][0]["wake_status"] == "sent"
+    assert not call(team, route.identity, "read_inbox", only=first)["messages"]
+    call(team, route.identity, "ack_message", message_id=first)
+    route.driver.tick()
+    assert len(route.commands) == 2 and later in route.commands[-1][-1]
+    assert first not in route.commands[-1][-1]
+
+
+@pytest.mark.parametrize(
+    "case", ["expired", "held", "failed", "claimed", "discard", "restart", "late_restart"]
+)
+def test_delayed_number_never_replays_or_bypasses_a_stop(route, case):
+    team = route.team
+    now = [team.clock()]
+    team.clock = lambda: now[0]
+    mid = lead(team, "send", to="codex", body="one", expires_in=350 if case == "expired" else None)[
+        "message_id"
+    ]
+    notice = wake.reserve(team, "codex")
+    wake.finish(team, notice, case != "failed")
+    if case == "restart":
+        team = route.reopen()
+        team.clock = lambda: now[0]
+    if case == "claimed":
+        assert call(team, route.identity, "read_inbox", only=mid)["messages"]
+    now[0] += 310
+    team.maintain()
+    if case == "late_restart":
+        team = route.reopen()
+        team.clock = lambda: now[0]
+    if case == "held":
+        lead(team, "hold", agent_id="codex", epoch=0)
+        lead(team, "resume", agent_id="codex", epoch=1, choice="continue")
+        call(team, route.identity, "sync")
+    if case == "discard":
+        lead(team, "resolve_delivery", agent_id="codex", message_id=mid, choice="discard")
+    now[0] += 60
+    assert not call(team, route.identity, "read_inbox", only=mid)["messages"]
+    assert not wake.reserve(team, "codex")
+
+
 def test_previous_attempt_stays_uncertain_through_restart_and_route_changes(route, tmp_path):
     team = route.team
     lead(team, "send", to="codex", body="already tried")

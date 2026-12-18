@@ -9,6 +9,13 @@ export const date = ts => ts ? new Date(ts*1000).toLocaleString('zh-CN',{hour12:
 const time = ts => new Date(ts*1000).toLocaleTimeString('zh-CN',{hour:'2-digit',minute:'2-digit',hour12:false});
 export const status = {pending:'待接受',running:'执行中',blocked:'阻塞',review:'待复核',completed:'已完成',cancelled:'已取消'};
 export const receipts = {queued:'已入队',delivering:'投递中',claimed:'已领取',acked:'已确认',uncertain:'待核实',invalid:'已失效'};
+export function receiptLabel(s,d){
+  if(s.line.ended!=null&&d.state==='queued') return '未送达';
+  if(d.state==='delivering'&&d.wake_status==='sent'&&s.members.some(m=>m.agent_id===d.recipient&&m.adapter==='codex'))
+    return '已进入 Codex 提示队列';
+  if(d.state==='uncertain'&&d.wake_status==='awaiting_read') return '原聊天尚未领取';
+  return receipts[d.state];
+}
 export const verdicts = {pass:'通过',return:'退回',dispute:'有分歧'};
 export const jobs = {new:'未启动',running:'运行中',ended:'已结束',unknown:'状态未知'};
 export const done = task => ['cancelled','completed'].includes(task?.state);
@@ -66,7 +73,7 @@ export function wakeInfo(m) {
     case 'not_local': return {title:'本机找不到目标聊天',note:'Codex 本机队列找不到这段聊天，无法自动通知。新消息可在原聊天主动领取。'};
     case 'address': return {title:'地址不可用',note:'无法核实聊天地址，请检查连线。'};
     case 'offline': return {title:'通知组件离线',note:m.adapter==='codex'?'请打开 Codex 桌面端。':'请启用 Antigravity 的通知组件。'};
-    case 'check_failed': return {title:'未能核实原聊天',note:'本机检查失败，未发通知。新消息可在原聊天主动领取。'};
+    case 'check_failed': return {title:'未能核实原聊天',checking:true,note:'本机检查暂未完成。有待收消息时会自动重查，尚未发出通知。'};
     default: return {title:'目标未核实',note:'当前服务未提供目标检查结果。'};
   }
 }
@@ -96,6 +103,7 @@ export function renderBar(s) {
 
 function memberCard(m,s) {
   const id=m.agent_id, held=m.control!=='team', canRead=!!m.native?.verified_at || m.binding_id&&m.ticket_until>s.now;
+  const inflight=m.adapter==='codex'&&s.deliveries.find(d=>d.recipient===id&&['delivering','uncertain'].includes(d.state));
   const wake=wakeInfo(m);
   const warn=m.native && (m.counts.uncertain || wake.note);
   const direct=m.native, canLink=m.capabilities.native_link;
@@ -115,8 +123,8 @@ function memberCard(m,s) {
     </div>
     ${held?`<p class="warning">已停止新派发，原有工作需另行核实。${m.resume_requested?'已申请恢复。':''}</p>`:''}
     ${!held&&wake.note?`<p class="warning">${esc(wake.note)}</p>`:''}
-    ${!held&&direct&&m.counts.uncertain?'<p class="warning">上次投递待核实，后续通知暂停。不会自动重发。</p>':''}
-    ${!held&&direct&&m.counts.delivering?'<p class="note">正在投递，等原聊天确认收件。</p>':''}
+    ${!held&&direct&&m.counts.uncertain?`<p class="warning">${inflight?.wake_status==='awaiting_read'?'提示已排队较久，后续通知暂停。请检查原聊天状态，勿重复发送。':'上次投递待核实，后续通知暂停。不会自动重发。'}</p>`:''}
+    ${!held&&direct&&m.counts.delivering?`<p class="note">${inflight?.wake_status==='sent'?'提示已进入 Codex 队列。等当前轮结束后自动查收，通常无需点「引导」。':'正在投递，等原聊天确认收件。'}</p>`:''}
     ${m.entry_pending?`<p class="note">${m.review_entry?'已生成复核指令，等待原聊天提交结论':'已生成指令，原聊天尚未同步'}。${time(m.ticket_until)} 前有效。若正在处理，请勿重复生成。</p>`:
        !held && !warn && !wake.checking && m.counts.queued && dispatch[timing]?`<p class="note">${dispatch[timing]}</p>`:''}
     ${pending.length ? button('task',`${pending.length} 项待办 · ${status[pending[0].state]}`,'list',pending[0].id,'linkRow workPending'):''}
@@ -180,7 +188,7 @@ function message(s,m,records,all,task,selected) {
   const audience=`<span class="audience">${icon('arrow')} ${pretty(m.audience)}</span>`;
   const states=records.map(d=>`<span class="receipt ${d.state}" title="${esc(d.note||date(d.acked_at||d.claimed_at||m.sent_at))}">
     ${d.state==='acked'?icon('check2'):d.state==='claimed'?icon('check'):icon('clock')}
-    ${records.length>1?pretty(d.recipient)+' ':''}${closed&&d.state==='queued'?'未送达':receipts[d.state]}</span>`).join('');
+    ${records.length>1?pretty(d.recipient)+' ':''}${receiptLabel(s,d)}</span>`).join('');
   return `<article class="message ${m.kind}${m.approval==='pending'?' awaitingApproval':''}" data-message="${m.id}" tabindex="-1">${avatar(m.sender)}
     <div class="grow"><div class="msgHead"><b>${pretty(m.sender)}</b>${audience}
       ${types[m.kind]?`<em>${types[m.kind]}</em>`:''}${m.version?`<small>v${m.version}</small>`:''}

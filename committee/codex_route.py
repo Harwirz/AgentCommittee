@@ -87,6 +87,8 @@ class Check:
     target_hash: str
     position: int
     status: str
+    retry_at: float = 0
+    retries: int = 0
 
     def matches(self, row):
         return (
@@ -115,14 +117,27 @@ def refresh(team, program, previous):
     for row in rows:
         binding = row["binding_id"]
         prior = previous.get(binding)
-        if prior and prior.matches(row):
+        same = prior and prior.matches(row)
+        pending = row["position"] > row["after_position"]
+        retry = same and pending and prior.status == "check_failed" and team.clock() >= prior.retry_at
+        if same and not retry:
             checks[binding] = prior
             continue
         try:
             status = lookup(program, native.open_target(team, row, "codex"))
         except Rejected:
             status = "address"
+        # Only retry a failed *lookup*. A notification that may already have
+        # reached a client is never submitted twice.
+        retries = min(5, prior.retries + 1) if retry else 0
         checks[binding] = Check(
-            binding, row["linked_at"], row["epoch"], row["target_hash"], row["position"], status
+            binding,
+            row["linked_at"],
+            row["epoch"],
+            row["target_hash"],
+            row["position"],
+            status,
+            team.clock() + min(60, 3 * 2**retries),
+            retries,
         )
     return checks

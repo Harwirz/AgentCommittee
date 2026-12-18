@@ -107,6 +107,8 @@ def reply_target(db, actor, message_id, now):
 
 
 def recover(db):
+    # A restart also ends the exception for prompts already past their deadline.
+    db.execute("UPDATE native_wakes SET status='sent' WHERE status='awaiting_read'")
     return db.execute("""UPDATE delivery SET state='uncertain',note='服务重启，先核对接收情况'
                       WHERE state IN ('delivering','claimed')""").rowcount
 
@@ -118,6 +120,18 @@ def expire(db, now, receipt_seconds):
         AND message_id IN (SELECT id FROM messages WHERE expires<=?)""",
         (now,),
     ).rowcount
+    # Codex can legitimately spend the whole receipt window on its prior turn.
+    # Only mark confirmed queue submissions whose body has NEVER been claimed.
+    # Restart, interruption, failed delivery and stale-task paths do not qualify.
+    db.execute(
+        """UPDATE native_wakes SET status='awaiting_read'
+           WHERE (message_id,recipient,position) IN (
+             SELECT d.message_id,d.recipient,d.position FROM delivery d
+             JOIN members m ON m.id=d.recipient AND m.adapter='codex'
+             WHERE d.state='delivering' AND d.claimed_at IS NULL AND d.notified_at<=?
+           ) AND status='sent'""",
+        (now - receipt_seconds,),
+    )
     return (
         changed
         + db.execute(
@@ -129,21 +143,57 @@ def expire(db, now, receipt_seconds):
 
 
 def claim(db, actor, after, limit, now, only=None):
+    # A late numbered prompt may complete its original first read. This never
+    # releases an uncertain item into a general poll or wakes the chat again.
+    late = None
+    # Only a verified native identity includes linked_at. A ticket returns a
+    # bare members row and cannot use this path.
+    linked_at = dict(actor).get("linked_at") if only and actor["adapter"] == "codex" else None
+    if linked_at is not None:
+        late = db.execute(
+            """SELECT d.position FROM delivery d JOIN native_wakes w
+               USING(message_id,recipient,position)
+               JOIN messages m ON m.id=d.message_id LEFT JOIN tasks t ON t.id=m.task_id
+               WHERE d.recipient=? AND d.message_id=? AND d.state='uncertain'
+               AND w.status='awaiting_read' AND d.claimed_at IS NULL
+               AND d.generation=? AND d.epoch=? AND w.notified>=?
+               AND (m.task_id IS NULL OR t.state NOT IN ('blocked','cancelled','completed')
+                    OR m.kind IN ('cancel','close'))""",
+            (actor["id"], only, actor["generation"], actor["epoch"], linked_at),
+        ).fetchone()
     rows = db.execute(
         """SELECT m.id,d.position FROM delivery d JOIN messages m ON m.id=d.message_id
         LEFT JOIN tasks t ON t.id=m.task_id
         WHERE d.recipient=? AND (d.state='queued' OR
-            (d.state='delivering' AND d.generation=? AND d.epoch=?))
+            (d.state='delivering' AND d.generation=? AND d.epoch=?) OR
+            (d.state='uncertain' AND d.position=?))
         AND d.position>? AND (m.expires IS NULL OR m.expires>?)
         AND (? IS NULL OR m.id=?) AND (m.task_id IS NULL OR m.version=t.version)
         ORDER BY d.position LIMIT ?""",
-        (actor["id"], actor["generation"], actor["epoch"], after, now, only, only, limit),
+        (
+            actor["id"],
+            actor["generation"],
+            actor["epoch"],
+            late[0] if late else None,
+            after,
+            now,
+            only,
+            only,
+            limit,
+        ),
     ).fetchall()
     db.executemany(
-        """UPDATE delivery SET state='claimed',generation=?,epoch=?,claimed_at=?
-        WHERE message_id=? AND recipient=? AND state IN ('queued','delivering')""",
+        """UPDATE delivery SET state='claimed',generation=?,epoch=?,claimed_at=?,
+                  note=CASE WHEN state='uncertain' THEN '原聊天已按排队编号领取' ELSE note END
+        WHERE message_id=? AND recipient=? AND state IN ('queued','delivering','uncertain')""",
         [(actor["generation"], actor["epoch"], now, m["id"], actor["id"]) for m in rows],
     )
+    if late and rows:
+        db.execute(
+            """UPDATE native_wakes SET status='sent'
+               WHERE message_id=? AND recipient=? AND position=?""",
+            (only, actor["id"], late[0]),
+        )
     return {
         "ids": [m["id"] for m in rows],
         "cursor": rows[-1]["position"] if rows and not only else after,

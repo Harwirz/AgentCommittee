@@ -27,7 +27,7 @@ RULES = """仅在组长选定的项目和窗口协作。先核对项目与最新
 遇到冲突、预算不足或权限问题报告阻塞。不要仅凭退出码宣布通过。"""
 
 
-def transport(team: Team):
+def transport(team: Team, *, on_delivery=None):
     members = MemberPort(team.call)
     server = Server("agentcommittee", version=__version__, instructions=RULES)
     catalog = [
@@ -101,9 +101,12 @@ def transport(team: Team):
                         "check_failed": "本机检查未完成，暂时无法确认自动通知能力。",
                     }[route],
                 }
-            return await anyio.to_thread.run_sync(
+            result = await anyio.to_thread.run_sync(
                 partial(members.call, name, arguments, identity=identity)
             )
+            if on_delivery:
+                on_delivery(result.get("delivery_status"))
+            return result
         except Rejected as exc:
             message = exc.public()
         except Exception:

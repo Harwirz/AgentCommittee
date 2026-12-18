@@ -126,15 +126,26 @@ def make_app(team: Team, admin: str, *, stopping=lambda: False, request_stop=Non
     lines = Lines(team)
     if driver:
         driver.teams = lambda: lines.teams
-    manager = transport(lines)
     access = BrowserAccess(team, admin)
+    dispatch = anyio.Event()
+
+    def on_delivery(status):
+        if driver and status in ("queued", "acked"):
+            dispatch.set()
+
+    manager = transport(lines, on_delivery=on_delivery)
 
     async def deliver():
+        nonlocal dispatch
         while not stopping():
+            dispatch = anyio.Event()
             # Missing components must not take the independent console offline.
             with suppress(OSError, Rejected):
                 await anyio.to_thread.run_sync(driver.tick)
-            await anyio.sleep(1)
+            # Coalesce releases while a check is running. Only this single worker
+            # may dispatch. The periodic sweep also covers recovery and cooldowns.
+            with anyio.move_on_after(1):
+                await dispatch.wait()
 
     async def sweep():
         while True:
@@ -291,9 +302,11 @@ def make_app(team: Team, admin: str, *, stopping=lambda: False, request_stop=Non
                 request_stop()
                 return {"service_id": team.service_id, "stopping": True}
             operator = request.scope["committee.operator"]
-            return await anyio.to_thread.run_sync(
+            result = await anyio.to_thread.run_sync(
                 lambda: lines.admin(action, params, operator=operator)
             )
+            on_delivery(result.get("delivery_status"))
+            return result
         except Rejected as exc:
             return JSONResponse(exc.public(), exc.status)
 

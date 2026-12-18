@@ -1,4 +1,4 @@
-import {$,esc,pretty,label,button,mini,icon,date,opt,receipts} from './views.js';
+import {$,esc,pretty,label,button,mini,icon,date,opt,receiptLabel} from './views.js';
 import {panel,confirmBox} from './forms.js';
 
 const when=at=>new Date(at*1000).toLocaleString('zh-CN',{month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit',hour12:false});
@@ -194,13 +194,37 @@ export function lineAction(s,action,id,send,download){
 
 export function deliveryDetails(s,id){
   const msg=s.messages.find(m=>m.id===id);
-  const rows=s.deliveries.filter(d=>d.message_id===id);
   if(!msg) return;
-  const stages=[['notified_at','通知'],['claimed_at','领取'],['acked_at','确认']];
   panel('投递详情',`<p>${pretty(msg.sender)} → ${pretty(msg.audience)}<br><small>${date(msg.sent_at)} · ${esc(msg.id)}</small></p>
     ${msg.approval==='approved'?`<p>组长通过 · ${date(msg.approval_at)}</p>`:''}
-    ${rows.map(d=>`<div class="record"><div class="titleLine"><strong>${pretty(d.recipient)}</strong>${receipts[d.state]}</div>
+    <div class="modalBody" data-live-receipt="${esc(id)}" aria-live="polite"></div>`);
+  refreshDelivery(s);
+}
+
+function deliveryHint(s,d) {
+  if(s.line.ended!=null||!s.members.some(m=>m.agent_id===d.recipient&&m.adapter==='codex')) return '';
+  if(d.state==='delivering'&&d.wake_status==='sent')
+    return '通常无需点「引导」。长时间未领取时，检查原聊天是否已停止或正等待工具许可。';
+  if(d.state==='uncertain'&&d.wake_status==='awaiting_read')
+    return '只要原聊天、控制状态和消息仍有效，就能按排队编号首次领取。请勿重复发送。';
+  return '';
+}
+
+export function refreshDelivery(s){
+  const box=$('dialog').querySelector('[data-live-receipt]');
+  if(!box) return;
+  const msg=s.messages.find(m=>m.id===box.dataset.liveReceipt);
+  if(!msg) return;
+  const stages=[['notified_at','开始通知'],['claimed_at','领取'],['acked_at','确认']];
+  const since=msg.approval_at??msg.sent_at;
+  const html=s.deliveries.filter(d=>d.message_id===msg.id).map(d=>{
+    const hint=deliveryHint(s,d);
+    return `<div class="record"><div class="titleLine"><strong>${pretty(d.recipient)}</strong>${receiptLabel(s,d)}</div>
+      ${hint?`<p>${hint}</p>`:''}
       ${d.note?`<p class="warning">${esc(d.note)}</p>`:''}
       ${stages.map(([key,name])=>d[key]?`<p>${name} · ${date(d[key])}</p>`:'').join('')}
-      ${d.state==='uncertain'&&s.line.ended==null?button('receipt','核实投递','',d.message_id+'|'+d.recipient):''}</div>`).join('')}`);
+      ${d.acked_at>=since&&d.acked_at!=null?`<p>${msg.approval_at?'放行':'发出'}至确认 · ${(d.acked_at-since).toFixed(1)} 秒</p>`:''}
+      ${d.state==='uncertain'&&s.line.ended==null?button('receipt','核实投递','',d.message_id+'|'+d.recipient):''}</div>`;
+  }).join('');
+  if(box.innerHTML!==html) box.innerHTML=html;
 }
