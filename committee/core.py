@@ -5,7 +5,7 @@ import secrets
 import time
 from pathlib import Path
 
-from . import binding, control, handoff, mail, native, probe, tasks
+from . import approvals, binding, control, handoff, mail, native, probe, tasks
 from .adapters import ADAPTERS, timing
 from .authority import OWNER, require_chair
 from .config import Settings
@@ -81,6 +81,10 @@ class Team:
                     return binding.issue(db, data["agent_id"], code, now + self.settings.pair_seconds)
                 if action == "unbind":
                     return binding.revoke(db, data["agent_id"])
+                if action == "set_approval_mode":
+                    return approvals.set_mode(db, data)
+                if action == "decide_message":
+                    return mail.decide(db, now, data)
                 if action in ("hold", "resume", "pause", "resolve_delivery"):
                     return control.admin(db, now, self.settings, action, data)
                 if action in TASK_ADMIN:
@@ -275,6 +279,7 @@ class Team:
             binding.expire(db, now)
             + db.execute("DELETE FROM link_requests WHERE expires<=?", (now,)).rowcount
             + mail.expire(db, now, self.settings.receipt_seconds)
+            + approvals.expire(db, now)
             + tasks.expire(db, now)
         ):
             self.store.changed(db)
@@ -349,7 +354,7 @@ class Team:
             },
             "members": roster,
             "link_requests": native.proposals(self, db, now),
-            "messages": [dict(r) for r in db.execute("SELECT * FROM messages ORDER BY seq")],
+            "messages": approvals.history(db),
             "deliveries": [dict(r) for r in db.execute("SELECT * FROM delivery")],
             "timeline": [dict(r) for r in db.execute("SELECT * FROM timeline ORDER BY n")],
             **tasks.snapshot(db),

@@ -571,6 +571,82 @@ def test_remember_browser_after_exit_and_service_restart(browser, tmp_path):
             context.close()
 
 
+def test_message_approval_queue_and_history(browser, tmp_path):
+    from tests.test_lines import endpoint
+
+    with serve(tmp_path / "approval.db") as (team, client):
+        a, b = endpoint("codex"), endpoint("antigravity")
+
+        def post(action, **data):
+            return client.post("/api/" + action, json=request(team, **data)).raise_for_status().json()
+
+        def member(who, action, **data):
+            return team.call(action, request(team, **data), identity=who)
+
+        line = post(
+            "create_line",
+            name="自然语言处理",
+            auto=False,
+            endpoints={"codex": a.target, "antigravity": b.target},
+        )["line_id"]
+        page, errors = login(browser, team, client)
+        mode, queue = page.locator("#approvalMode"), page.locator("#approvalTab")
+        assert mode.input_value() == "auto" and not queue.is_visible()
+        mode.select_option("manual")
+        queue.wait_for()
+        assert team.state()["approval_mode"] == "manual"
+        first = member(
+            a, "send_message", to="antigravity", body="请独立检查这组分词结果，尤其注意多义词。"
+        )
+        second = member(b, "send_message", to="all", body="我整理了两组容易混淆的例子，准备发给大家。")
+        page.locator("#approvalCount").get_by_text("2", exact=True).wait_for()
+        assert "待审 2" in page.locator("#lines").inner_text()
+        assert page.locator("#toolbar [data-act=issues] .num").inner_text() == "2"
+        assert not member(b, "read_inbox")["messages"] and not member(a, "read_inbox")["messages"]
+        page.fill("#body", "保留草稿")
+        page.locator("#toolbar [data-act=issues]").click()
+        page.locator("#dialog [data-act=showApprovals]").click()
+        assert not page.locator("#composerArea").is_visible()
+        assert page.locator(".awaitingApproval").count() == 2
+        assert not page.locator("#feed [data-act=reply]").count()
+        if os.environ.get("COMMITTEE_SCREENSHOTS") == "1":
+            page.locator("#toast").wait_for(state="hidden", timeout=6500)
+        screenshot(page, "message-approval")
+        page.set_viewport_size({"width": 375, "height": 800})
+        assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+        screenshot(page, "message-approval-mobile")
+        first_id = first["message_id"]
+        second_id = second["message_id"]
+        page.locator(f'[data-message="{first_id}"] [data-act=approveMessage]').click()
+        page.locator(f'[data-message="{first_id}"]').wait_for(state="detached")
+        assert [m["id"] for m in member(b, "read_inbox")["messages"]] == [first_id]
+        member(b, "ack_message", message_id=first_id)
+        reply = member(b, "reply", reply_to=first_id, body="我会优先复查短句中的多义词。")
+        page.locator("#approvalCount").get_by_text("2", exact=True).wait_for()
+        mode.select_option("auto")
+        page.locator(".approvalGuide").get_by_text("新消息自动放行", exact=False).wait_for()
+        assert not member(a, "read_inbox")["messages"]
+        page.locator(f'[data-message="{second_id}"] [data-act=rejectMessage]').click()
+        page.locator(f'[data-message="{second_id}"]').wait_for(state="detached")
+        page.locator("#feed [data-act=approveMessage]").click()
+        page.locator("#feed").get_by_text("没有待审批的消息").wait_for()
+        assert [m["id"] for m in member(a, "read_inbox")["messages"]] == [reply["message_id"]]
+        member(a, "ack_message", message_id=reply["message_id"])
+        page.locator("[data-filter=all]").click()
+        assert page.locator("#body").input_value() == "保留草稿"
+        rejected = page.locator(f'[data-message="{second_id}"]')
+        assert "已驳回" in rejected.inner_text() and not rejected.locator("button").count()
+        page.locator(f'[data-message="{first_id}"] [data-act=delivery]').click()
+        assert "组长通过" in page.locator("#dialog").inner_text()
+        page.locator("#dialog [data-act=dismiss]").last.click()
+        post("end_line", line_id=line, confirm=line, version=1)
+        page.locator("#readOnly").wait_for()
+        assert not mode.is_visible() and not queue.is_visible()
+        assert "已驳回" in rejected.inner_text()
+        assert not errors
+        page.close()
+
+
 def test_new_chats_choose_line_by_name_without_exchanging_ids(browser, tmp_path, monkeypatch):
     from uuid import uuid4
 

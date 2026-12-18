@@ -22,6 +22,7 @@ function item(line,id,duplicate){
   return `<div class="lineItem ${active?'active':''}">
     <button type="button" class="chooseLine" data-act="line" data-id="${line.id}" ${active?'aria-current="page"':''} title="${esc(line.name)}">
       <span class="titleLine">${icon(line.archived?'archive':line.ended!=null?'chat':'link')}<b>${esc(line.name)}</b>
+      ${line.pending_approvals?`<em class="num attention">待审 ${line.pending_approvals}</em>`:''}
       ${unread>0?`<em class="unread">+${unread}</em>`:''}</span>
       <span class="lineMeta">${duplicate?'…'+esc(line.id.slice(-6))+' · ':''}${line.ended!=null?when(line.last):status(line)} · ${count} 条消息</span>
     </button>
@@ -68,6 +69,12 @@ export function renderLines(s){
     </article>`;
   }).join('');
   const line=s.line, closed=line.ended!=null;
+  const mode=$('approvalMode');
+  mode.hidden=closed||line.empty||!s.approval_mode;
+  if(!mode.hidden) {
+    mode.value=s.approval_mode;
+    mode.classList.toggle('moderated',mode.value==='manual');
+  }
   const info=$('lineInfo');
   $('left').classList.toggle('pending',!!proposals.length);
   $('mobile').querySelector('[data-panel=left]').textContent=proposals.length?`连线 (待确认 ${proposals.length})`:'连线';
@@ -191,6 +198,7 @@ export function deliveryDetails(s,id){
   if(!msg) return;
   const stages=[['notified_at','通知'],['claimed_at','领取'],['acked_at','确认']];
   panel('投递详情',`<p>${pretty(msg.sender)} → ${pretty(msg.audience)}<br><small>${date(msg.sent_at)} · ${esc(msg.id)}</small></p>
+    ${msg.approval==='approved'?`<p>组长通过 · ${date(msg.approval_at)}</p>`:''}
     ${rows.map(d=>`<div class="record"><div class="titleLine"><strong>${pretty(d.recipient)}</strong>${receipts[d.state]}</div>
       ${d.note?`<p class="warning">${esc(d.note)}</p>`:''}
       ${stages.map(([key,name])=>d[key]?`<p>${name} · ${date(d[key])}</p>`:'').join('')}

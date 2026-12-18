@@ -119,6 +119,7 @@ async function refresh(reset=false) {
     if($('dialog').open&&!writing) $('dialog').close();
   }
   if(next.line.ended!=null) {
+    if(filter==='approval') setFilter('all');
     discard(next.line.id);
     if(!changed && state.line.ended==null && $('dialog').open) $('dialog').close();
   }
@@ -242,6 +243,8 @@ async function send(action,data) {
     await refresh();
     pending=null;
     if (action==='issue_pair'||action==='probe'||action==='issue_entry') toast('指令已生成，仅粘贴到指定窗口。');
+    else if(action==='set_approval_mode') toast(data.mode==='manual'?'已开启逐条审批。智能体间的新消息须经你通过。':'新消息自动放行，原有待审消息仍须审批。');
+    else if(action==='decide_message') toast(data.approve?'已通过，消息已进入投递队列。':'已驳回，消息不会投递。');
     else if (result.delivery_status==='queued') toast('已入队。收件后会在消息下方显示回执。');
     else toast(({create_line:'已创建连线，可在成员栏接入两端',end_line:'连线已结束，记录已保留',delete_line:'已删除这条连线的历史',rename_line:'已重命名',archive_line:data.archived?'已归档':'已取消归档'})[action]||'已更新');
     return result;
@@ -299,6 +302,9 @@ async function act(action,id) {
       renderFeed(state,selected,filter,false,id);
       break;
     case 'delivery': deliveryDetails(state,id); break;
+    case 'approveMessage': case 'rejectMessage':
+      if(!state.messages.some(m=>m.id===id&&m.approval==='pending')) throw Error('这条消息已处理，请查看最新记录');
+      return send('decide_message',{message_id:id,approve:action==='approveMessage'});
     case 'logout':
       history.replaceState(null,'');
       connection?.abort();
@@ -331,6 +337,11 @@ async function act(action,id) {
       await navigator.clipboard.writeText('只调用 agentcommittee 的 connection_check，返回 service_id 或实际错误。Antigravity 可用 call_mcp_tool，ServerName=agentcommittee，ToolName=connection_check，Arguments={}，仅可读取对应工具 JSON 参数说明。不要读取其他文件、执行命令或自行请求 HTTP。');
       $('dialog').close(); toast('已复制。将指令粘贴到原窗口，核对公开编号。'); break;
     case 'issues': issues(state); break;
+    case 'showApprovals':
+      $('dialog').close();
+      switchPanel('center');
+      $('approvalTab').click();
+      break;
     case 'job': case 'receipt': resolveItem(state,action,id,send); break;
     case 'publish': publishForm(state,current(),send); break;
     case 'pause': await send('pause',{paused:!state.paused}); break;
@@ -353,8 +364,15 @@ document.addEventListener('click',async e=>{
   const el=e.target.closest('button');
   if (!el||el.disabled||switching) return;
   if (el.dataset.panel) return switchPanel(el.dataset.panel);
-  if (el.dataset.filter) { setFilter(el.dataset.filter); renderFeed(state,selected,filter,true); return; }
+  if (el.dataset.filter) {
+    setFilter(el.dataset.filter);
+    if(filter==='approval') {
+      selected=''; quote=null; clearSearch(); render(true);
+    } else renderFeed(state,selected,filter,true);
+    return;
+  }
   if (!el.dataset.act) return;
+  if(e.detail>1&&['approveMessage','rejectMessage'].includes(el.dataset.act)) return;
   try {await act(el.dataset.act,el.dataset.id||'');}
   catch(err) {if ($('dialog').open && $('formError')) $('formError').textContent=err.message; else toast(err.message);}
 });
@@ -365,6 +383,17 @@ $('dialog').addEventListener('close',()=>{
   }
 });
 $('recipient').onchange=renderComposer;
+$('approvalMode').onchange=async e=>{
+  const input=e.target, mode=input.value;
+  input.disabled=true;
+  try {
+    await send('set_approval_mode',{mode,expected_revision:state.approval_revision});
+  } catch(err) {
+    input.value=state.approval_mode;
+    toast(err.message);
+    if(err.definitive) await refresh().catch(()=>disconnect(true));
+  } finally {input.disabled=false;}
+};
 $('compose').onsubmit=async event=>{
   event.preventDefault();
   const body=$('body').value.trim();

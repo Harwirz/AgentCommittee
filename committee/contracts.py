@@ -68,7 +68,7 @@ class Post(Command):
 
 
 class Send(MemberCall, Post):
-    """发送明确公开的内容。to 为 all、leader 或成员别名。定向内容组长可见。"""
+    """发送明确公开的内容。to 为 all、leader 或成员别名。pending_approval 表示等组长审批，尚未投递，勿重发。"""
 
 
 class ReplyBody(Command):
@@ -78,7 +78,7 @@ class ReplyBody(Command):
 
 
 class Reply(MemberCall, ReplyBody):
-    """在原范围内回复一条已领取的消息，不能扩大读者范围。"""
+    """在原范围内回复已领取的消息。pending_approval 表示尚未投递，勿重发。"""
 
 
 class Read(MemberCall):
@@ -148,6 +148,16 @@ class Pause(Command):
     paused: bool
 
 
+class SetApprovalMode(Command):
+    mode: Literal["auto", "manual"]
+    expected_revision: int = Field(ge=0, le=2**63 - 1)
+
+
+class DecideMessage(Command):
+    message_id: Key
+    approve: bool
+
+
 class ResolveDelivery(AgentCommand):
     message_id: Key
     choice: Literal["discard", "requeue"]
@@ -183,6 +193,8 @@ ADMIN = {
     "hold": Hold,
     "resume": Resume,
     "pause": Pause,
+    "set_approval_mode": SetApprovalMode,
+    "decide_message": DecideMessage,
     "resolve_delivery": ResolveDelivery,
     "publish": Publish,
 }

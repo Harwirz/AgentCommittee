@@ -2,7 +2,7 @@
 
 import json
 
-from . import mail
+from . import approvals, mail
 from .binding import member
 from .errors import require
 from .store import encode
@@ -69,7 +69,15 @@ def notice(db, now, task, sender, body, kind="task"):
     result = None
     for recipient in recipients:
         result = mail.enqueue(
-            db, now, sender, recipient, body, kind=kind, task_id=task["id"], version=task["version"]
+            db,
+            now,
+            sender,
+            recipient,
+            body,
+            kind=kind,
+            task_id=task["id"],
+            version=task["version"],
+            workflow=True,
         )
     return {"task_id": task["id"], "version": task["version"], "state": task["state"], **result}
 
@@ -90,6 +98,7 @@ def history(db, task_id, reason):
 
 
 def invalidate(db, task_id, reason):
+    approvals.invalidate_task(db, task_id, reason)
     db.execute(
         """UPDATE delivery SET state=CASE WHEN state='queued' THEN 'invalid' ELSE 'uncertain' END,
                  note=? WHERE state IN ('queued','claimed','delivering')

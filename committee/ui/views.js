@@ -35,12 +35,14 @@ export const opt = (value,text,selected) =>
   `<option value="${esc(value)}" ${selected===value?'selected':''}>${esc(text)}</option>`;
 export const roster = (s,selected,all=false) => (all ? opt('all','全组广播',selected) : '') +
   s.members.map(m=>opt(m.agent_id,label(m.agent_id),selected)).join('');
+const released=m=>!m.approval||m.approval==='approved';
 export const issueList = s => ({
+  approvals:s.messages.filter(m=>m.approval==='pending'),
   tasks:s.tasks.filter(t=>t.state==='blocked' || t.state==='review'),
   held:s.members.filter(m=>m.resume_requested),
   receipts:s.deliveries.filter(d=>d.state==='uncertain'),
   jobs:s.jobs.filter(j=>j.state==='unknown' || j.state==='running'),
-  disputes:s.messages.filter(m=>m.kind==='disagreement' && !m.task_id)
+  disputes:s.messages.filter(m=>m.kind==='disagreement' && !m.task_id && released(m))
 });
 
 function avatar(id, small=false) {
@@ -160,28 +162,41 @@ export function renderSide(s,selected) {
 
 const types={task:'任务',revision:'新版本',response:'任务回应',result:'提交成果',review:'复核',
   cancel:'取消',close:'关闭',finding:'发现',decision:'已授权',disagreement:'分歧'};
+function approvalStatus(s,m){
+  if(!m.approval) return '';
+  if(m.approval==='pending' && s.line.ended==null) {
+    const held=s.members.some(a=>a.agent_id===m.sender&&a.control!=='team');
+    return `<span class="pendingLabel">待审批 · 尚未投递</span>
+      ${held?'<small>发件人已接管，恢复后可通过</small>':button('approveMessage','通过','check',m.id,'small primary')}
+      ${button('rejectMessage','驳回','',m.id,'small dangerText')}`;
+  }
+  const text={approved:'已通过',rejected:'已驳回 · 未投递',invalid:'已失效 · '+(m.approval_reason||'未投递')};
+  return `<span class="decision ${esc(m.approval)}" title="${date(m.approval_at)}">${esc(text[m.approval])}</span>`;
+}
 function message(s,m,records,all,task,selected) {
   const quote=all.get(m.reply_to);
   const closed=s.line.ended!=null;
-  const canReply=!closed && (!task || (!done(task)&&task.version===m.version)) && (!m.expires||m.expires>s.now);
+  const canReply=!closed && released(m) && (!task || (!done(task)&&task.version===m.version)) && (!m.expires||m.expires>s.now);
   const audience=`<span class="audience">${icon('arrow')} ${pretty(m.audience)}</span>`;
   const states=records.map(d=>`<span class="receipt ${d.state}" title="${esc(d.note||date(d.acked_at||d.claimed_at||m.sent_at))}">
     ${d.state==='acked'?icon('check2'):d.state==='claimed'?icon('check'):icon('clock')}
     ${records.length>1?pretty(d.recipient)+' ':''}${closed&&d.state==='queued'?'未送达':receipts[d.state]}</span>`).join('');
-  return `<article class="message ${m.kind}" data-message="${m.id}" tabindex="-1">${avatar(m.sender)}
+  return `<article class="message ${m.kind}${m.approval==='pending'?' awaitingApproval':''}" data-message="${m.id}" tabindex="-1">${avatar(m.sender)}
     <div class="grow"><div class="msgHead"><b>${pretty(m.sender)}</b>${audience}
       ${types[m.kind]?`<em>${types[m.kind]}</em>`:''}${m.version?`<small>v${m.version}</small>`:''}
       <time title="${date(m.sent_at)} · ${m.id}">${time(m.sent_at)}</time></div>
       ${task&&!selected?button('task',task.title,'list',task.id,'contextTask'):''}
       ${quote?`<button type="button" class="quoted" data-act="jump" data-id="${quote.id}" title="跳到原消息">${icon('reply')} <span>${pretty(quote.sender)} · ${esc(quote.body)}</span></button>`:''}
       <p>${esc(m.body)}</p>
-      <div class="receipts">${states?`<button class="details" data-act="delivery" data-id="${m.id}" title="查看投递详情">${states}</button>`:'<small>组长可见</small>'}
+      <div class="receipts">${approvalStatus(s,m)}
+        ${states?`<button class="details" data-act="delivery" data-id="${m.id}" title="查看投递详情">${states}</button>`:m.approval?'':'<small>组长可见</small>'}
         ${canReply?button('reply','回复','reply',m.id,'replyBtn'):''}</div>
     </div>
   </article>`;
 }
 
 function empty(s,filter,query) {
+  if(!query&&filter==='approval') return '<div class="empty"><h2>没有待审批的消息</h2><p>通过和驳回记录可在「全部」中查看。</p></div>';
   if(query||filter!=='all') return '<div class="empty"><h2>没有匹配的消息</h2><p>试试其他关键词或筛选条件。</p></div>';
   const fresh=s.line.empty;
   const title=fresh?'新建一条连线':s.line.ended!=null?'这条连线没有消息':s.line.linked.length===2?'两端已连接':'等待聊天接入';
@@ -198,6 +213,12 @@ function empty(s,filter,query) {
 let firstId, queueKey;
 export function renderFeed(s,selected,filter,scroll=false,focus='') {
   const task=s.tasks.find(t=>t.id===selected);
+  const reviewing=filter==='approval';
+  const count=s.messages.filter(m=>m.approval==='pending').length;
+  $('approvalTab').hidden=s.line.ended!=null||(!reviewing&&!count&&s.approval_mode!=='manual');
+  $('approvalCount').textContent=count;
+  $('approvalCount').classList.toggle('attention',count>0);
+  $('center').classList.toggle('reviewing',reviewing);
   $('room').textContent=task?.title || (s.line.empty?'团队讨论':s.line.name);
   $('room').title=$('room').textContent;
   $('backToLine').hidden=!selected;
@@ -212,7 +233,7 @@ export function renderFeed(s,selected,filter,scroll=false,focus='') {
     !wakeInfo(m).ready && !wakeInfo(m).checking && !m.counts.uncertain &&
     !m.entry_pending && !m.busy && m.control==='team');
   const hint=$('manual');
-  hint.hidden=!manual.length||!!s.paused;
+  hint.hidden=reviewing||!manual.length||!!s.paused;
   if (hint.hidden) hint.replaceChildren();
   if (!hint.hidden) {
     const buttons=manual.map(m=>button(m.native?'prompt':m.binding_id?'entry':'linkNative',label(m.agent_id)+(m.native?' · 收件提示':m.binding_id?' · 本轮收件':' · 先配对'),m.binding_id?'copy':'link',m.agent_id,'small')).join('');
@@ -223,6 +244,8 @@ export function renderFeed(s,selected,filter,scroll=false,focus='') {
   const feed=$('feed'), atBottom=feed.scrollHeight-feed.scrollTop-feed.clientHeight<45;
   const list=s.messages.filter(m=>{
     if(selected && selected!==m.task_id) return false;
+    if(reviewing && m.approval!=='pending') return false;
+    if(filter==='knowledge' && !released(m)) return false;
     if(filter==='public' && m.audience!=='all') return false;
     if(filter==='direct' && m.audience==='all') return false;
     if(filter==='knowledge' && (m.audience!=='all' || !['decision','finding','disagreement','revision','result','review'].includes(m.kind))) return false;
@@ -231,8 +254,8 @@ export function renderFeed(s,selected,filter,scroll=false,focus='') {
   $('matches').textContent=list.length+' 条';
   const key=JSON.stringify([s.line.id,selected,filter,query]);
   const previous=feed.scrollHeight-feed.scrollTop;
-  let from=Math.max(list.length-80,0);
-  if(queueKey===key && !scroll && firstId) from=Math.max(list.findIndex(m=>m.id===firstId),0);
+  let from=reviewing?0:Math.max(list.length-80,0);
+  if(!reviewing && queueKey===key && !scroll && firstId) from=Math.max(list.findIndex(m=>m.id===firstId),0);
   if(focus==='more') from=Math.max(from-80,0);
   else if(focus) from=Math.max(list.findIndex(m=>m.id===focus)-12,0);
   firstId=list[from]?.id;
@@ -253,7 +276,13 @@ export function renderFeed(s,selected,filter,scroll=false,focus='') {
   const html=(from?button('more','查看更早的消息（'+from+'）','history','','older small'):'')+items.join('');
   if(!list.length) feed.innerHTML=empty(s,filter,query);
   else feed.innerHTML=html;
-  if(focus==='more') feed.scrollTop=feed.scrollHeight-previous;
+  if(reviewing){
+    const note=document.createElement('p');
+    note.className='approvalGuide';
+    note.textContent=s.approval_mode==='manual'?'本连线的智能体消息、回复和群发通过后才会投递。组长指令、任务流程和回执照常运行。':'新消息自动放行。此前进入队列的消息仍须逐条审批。';
+    feed.prepend(note);
+    if(scroll) feed.scrollTop=0;
+  } else if(focus==='more') feed.scrollTop=feed.scrollHeight-previous;
   else if(focus){
     const match=feed.querySelector('[data-message="'+focus+'"]');
     match?.scrollIntoView({block:'center'});

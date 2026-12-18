@@ -303,6 +303,19 @@ dialog::backdrop {background:#132c2559;backdrop-filter:blur(2px)}
 .lineTitle .iconOnly {flex:none}
 #roomState {display:inline-block;font-size:11px;flex:none;color:var(--sub);background:var(--surface);border-radius:6px;padding:3px 6px}
 #discuss .iconOnly {flex:none}
+#approvalMode {width:auto;flex:none;padding:4px 7px;border-radius:7px;font-size:12px;color:var(--sub)}
+#approvalMode.moderated {background:#fff8eb;border-color:#ead7af;color:var(--amber)}
+#approvalTab {margin-left:auto}
+.reviewing #composerArea {display:none}
+.approvalGuide {margin:8px 0 14px;padding:10px 13px;font-size:12px;line-height:1.7;
+  color:var(--sub);background:var(--surface);border-radius:8px}
+.reviewing .empty {height:auto;min-height:180px}
+.reviewing .message+.message {border-top:1px solid var(--line)}
+.awaitingApproval .receipts {padding:6px 0;gap:6px 9px}
+.pendingLabel {color:var(--amber);font-size:12px;margin-right:4px}
+.receipts .decision.approved {color:var(--green)}
+.receipts .decision.rejected {color:#983d32}
+.receipts .decision.invalid {color:var(--muted)}
 #right .datePair,.pastMembers {display:flex;justify-content:space-between;color:var(--sub);font-size:12px}
 .pastMembers {font-weight:550;font-size:13px;padding:10px 0;border-top:1px solid var(--line);margin-top:6px}
 .datePair+.row {margin-top:8px}
@@ -356,6 +369,10 @@ dialog::backdrop {background:#132c2559;backdrop-filter:blur(2px)}
   #readOnly button {padding:6px 7px}
   #discuss .titleLine {gap:4px}
   #discuss .tabs {gap:16px}
+  #approvalMode {font-size:12px;padding:4px}
+  #discuss .tabs:has(#approvalTab:not([hidden])) {gap:clamp(6px,3vw,14px);flex-wrap:wrap}
+  #discuss .tabs #approvalTab {gap:4px}
+  .awaitingApproval .receipts button {padding:7px 11px}
   #searchBar {padding-bottom:6px}
   #right .member {padding:12px}
   #right .lineTitle {font-size:14px}

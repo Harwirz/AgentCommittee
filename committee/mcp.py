@@ -20,6 +20,7 @@ RULES = """仅在组长选定的项目和窗口协作。先核对项目与最新
 原生连线不填 ticket，仅旧工具强制必填时用固定模式名 native_session_v1。不要查找旧凭证。
 编号通知用 read_inbox 的 only 指定消息号。控制代次改变时先 sync 再领取。仅对实际领到的消息逐条 ack_message。
 需要回复时用 reply，reply_to 填原编号。空收件箱立即停止，不回复收件确认。
+收到 pending_approval 表示消息等待组长审批，尚未投递。不要重发、轮询或通过任务绕过审批。
 仅旧版手动配对使用上次成功返回的 next_ticket 作为 ticket。失败不轮换。不要展示、存储或转发凭证。
 每次操作使用新的 request_id，重试同一操作保留原 request_id。
 组长要求暂停时先调用 hold_self，确认已接管再报告。恢复后先 sync、领取积压和核对任务版本，再重新接受。

@@ -61,6 +61,7 @@ def current(db):
            WHERE binding_id IS NOT NULL OR code_hash IS NOT NULL OR control<>'team'"""
     ).fetchall()
     count, last = db.execute("SELECT count(*),max(sent_at) FROM messages").fetchone()
+    pending = db.execute("SELECT count(*) FROM message_approvals WHERE state='pending'").fetchone()[0]
     tasks = db.execute("SELECT count(*) FROM tasks").fetchone()[0]
     used = bool(
         slot["name"]
@@ -78,6 +79,7 @@ def current(db):
         "ended": None,
         "archived": False,
         "message_count": count,
+        "pending_approvals": pending,
         "task_count": tasks,
         "source": "line",
         "bound": [s["id"] for s in seats if s["binding_id"]],
@@ -348,6 +350,8 @@ class Lines:
                 return self._manage(entries, action, fields, line_id, operator)
             team, line = self._lookup(entries, line_id)
             require(line["ended"] is None, "closed", "已解绑的连线仅供查阅")
+            if action in {"set_approval_mode", "decide_message"}:
+                require(line_id and not line["empty"], "line", "请指定当前连线")
             if line_id is None:
                 require(
                     not any(

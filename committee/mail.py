@@ -2,6 +2,7 @@
 
 import secrets
 
+from . import approvals
 from .errors import require
 
 
@@ -26,6 +27,7 @@ def enqueue(
     task_id=None,
     version=None,
     expires_in=None,
+    workflow=False,
 ):
     members = {r["id"] for r in db.execute("SELECT id FROM members")}
     require(to in members | {"leader", "all"} and to != sender, "recipient", "指定其他成员或全组", 422)
@@ -48,6 +50,17 @@ def enqueue(
             sender,
         ),
     )
+    if targets and sender != "leader" and not workflow and approvals.submit(db, mid, targets):
+        return {
+            "message_id": mid,
+            "delivery_status": "pending_approval",
+            "next": "等待组长审批，尚未投递。无需重发或轮询，sync 可查看近期审批结果。",
+        }
+    return release(db, mid, targets)
+
+
+def release(db, mid, targets):
+    # Allocate on release so a recipient with an advanced cursor cannot miss it.
     position = next_position(db)
     db.executemany(
         "INSERT INTO delivery(message_id,recipient,position) VALUES(?,?,?)",
@@ -56,9 +69,26 @@ def enqueue(
     return {"message_id": mid, "delivery_status": "queued" if targets else "leader_visible"}
 
 
+def decide(db, now, data):
+    mid = data["message_id"]
+    targets = approvals.decide(db, now, mid, data["approve"])
+    if not targets:
+        return {"message_id": mid, "delivery_status": "rejected"}
+    return release(db, mid, targets)
+
+
 def reply_target(db, actor, message_id, now):
     msg = db.execute("SELECT * FROM messages WHERE id=?", (message_id,)).fetchone()
     require(msg, "message", "消息不可用", 404)
+    if actor == "leader":
+        require(
+            not db.execute(
+                "SELECT 1 FROM message_approvals WHERE message_id=? AND state<>'approved'",
+                (message_id,),
+            ).fetchone(),
+            "approval",
+            "尚未放行的消息不能引用回复",
+        )
     require(not msg["expires"] or msg["expires"] > now, "expired", "消息已过期")
     if actor != "leader":
         receipt = db.execute(

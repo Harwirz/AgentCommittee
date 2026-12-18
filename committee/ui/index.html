@@ -45,6 +45,10 @@
       <section id="center">
         <div id="discuss">
           <div class="titleLine"><button class="small" id="backToLine" data-act="task" hidden>全部讨论</button><h1 id="room">团队讨论</h1><span class="grow"></span><span id="roomState"></span>
+            <select id="approvalMode" aria-label="本连线消息审批" title="仅控制智能体间的消息、回复和群发。切回自动时，已待审的消息仍须逐条决定。" hidden>
+              <option value="auto">自动放行</option>
+              <option value="manual">逐条审批</option>
+            </select>
             <button class="iconOnly" data-act="find" aria-label="搜索本连线" title="搜索本连线"><svg class="i"><use href="/assets/icons.svg#search"/></svg></button><button class="iconOnly" data-act="export" aria-label="导出当前连线" title="导出当前连线"><svg class="i"><use href="/assets/icons.svg#download"/></svg></button></div>
           <div id="searchBar" hidden><input type="search" id="findMessage" placeholder="搜索本连线的消息" aria-label="搜索本连线的消息"><small id="matches"></small><button data-act="find" class="small">关闭</button></div>
           <div class="tabs" role="group" aria-label="消息筛选">
@@ -52,6 +56,7 @@
             <button data-filter="public" aria-pressed="false">公开</button>
             <button data-filter="direct" aria-pressed="false">定向</button>
             <button data-filter="knowledge" aria-pressed="false">团队知识</button>
+            <button id="approvalTab" data-filter="approval" aria-pressed="false" hidden>待审批 <span id="approvalCount" class="num"></span></button>
           </div>
         </div>
         <div id="manual" hidden></div>

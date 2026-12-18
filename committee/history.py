@@ -129,7 +129,8 @@ def _reset(db, now):
     # Only after saving the record in this same transaction. Rotate the line
     # even when the physical database is reused. Keep browser grants and counters.
     db.execute("PRAGMA defer_foreign_keys=ON")
-    db.execute("UPDATE project SET paused=0,queue_head=0,revision=revision+1")
+    db.execute("""UPDATE project SET paused=0,queue_head=0,revision=revision+1,
+                  approval_mode='auto',approval_revision=0""")
     for table in (
         "native_wakes",
         "probes",

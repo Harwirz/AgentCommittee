@@ -1,6 +1,6 @@
 """Delivery gates are atomic with dequeue. External work is never stopped by a chat lock."""
 
-from . import binding, mail, tasks
+from . import approvals, binding, mail, tasks
 from .errors import require
 
 
@@ -74,6 +74,7 @@ def sync(db, actor):
         "queued": queue,
         "current_tasks": changes,
         "recent_receipts": receipts,
+        "recent_approvals": approvals.recent(db, actor),
         "next": "先领取积压并核对当前任务。新收件为空时也要核对未完成事项，已确认消息不会自动重发。不要重复执行已提交的工作。",
     }
 

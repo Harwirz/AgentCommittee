@@ -229,6 +229,7 @@ async function copyPairing(prompt) {
 export function issues(s) {
   const list=issueList(s);
   const elements=[
+    ...(list.approvals.length?[button('showApprovals',list.approvals.length+' 条消息待审批','inbox','','linkRow')]:[]),
     ...list.held.map(m=>button('resume',label(m.agent_id)+' 申请恢复','play',m.agent_id,'linkRow')),
     ...list.tasks.map(t=>button('task',t.title+' · '+(t.reason||'待复核'),'list',t.id,'linkRow')),
     ...list.jobs.map(j=>button('job',j.id+' · '+jobs[j.state],'alert',j.id,'linkRow')),
