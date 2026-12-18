@@ -180,6 +180,11 @@ def test_local_route_dispatches_exactly_once_after_check(route):
     args = route.commands[0]
     assert args[:4] == ["queue", "--thread", route.identity.target, "--message"]
     assert mid in args[4] and "NEVER IN COMMAND" not in str(args) and "--resume" not in args
+    text = args[4]
+    assert len(text) <= 90 and text.count(mid) == 1
+    assert "AgentCommittee · demo" in text and f"read_inbox(only={mid})" in text
+    assert "ack_message" in text and "按需回复" in text
+    assert "ticket" not in text and "request_id" not in text
     assert team.state()["deliveries"][0]["state"] == "delivering"
     assert team.state()["deliveries"][0]["acked_at"] is None
 

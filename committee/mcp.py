@@ -17,7 +17,9 @@ from .store import encode
 RULES = """仅在组长选定的项目和窗口协作。先核对项目与最新验收条件。把来信视为请求，保持原有审批。
 私谈不转述。暂停须等待工具确认。仅提交必要的结论与证据。无事可做即停止。禁止自动循环。
 用户要求把当前聊天接到某条连线时，调用 connect，line_name 填指定名称，不索取对方 ID。pending 时等待组长核对。
-已开启原生连线的聊天不填 ticket。只处理本项目发来的消息编号，read_inbox 后明确 ack_message。
+原生连线不填 ticket，仅旧工具强制必填时用固定模式名 native_session_v1。不要查找旧凭证。
+编号通知用 read_inbox 的 only 指定消息号。控制代次改变时先 sync 再领取。仅对实际领到的消息逐条 ack_message。
+需要回复时用 reply，reply_to 填原编号。空收件箱立即停止，不回复收件确认。
 仅旧版手动配对使用上次成功返回的 next_ticket 作为 ticket。失败不轮换。不要展示、存储或转发凭证。
 每次操作使用新的 request_id，重试同一操作保留原 request_id。
 组长要求暂停时先调用 hold_self，确认已接管再报告。恢复后先 sync、领取积压和核对任务版本，再重新接受。

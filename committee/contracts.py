@@ -82,12 +82,12 @@ class Reply(MemberCall, ReplyBody):
 
 
 class Read(MemberCall):
-    """主动领取收件箱。after 是上次返回的游标，wait_seconds 最长 20 秒。随后逐条确认。"""
+    """按通知编号 only 查收，控制代次改变时先 sync。仅对领到的消息逐条 ack_message。主动收件用上次游标 after，wait_seconds 最长 20 秒。"""
 
     after: int = Field(default=0, ge=0, le=2**63 - 1)
     limit: int = Field(default=10, ge=1, le=25)
     wait_seconds: int = Field(default=0, ge=0, le=20)
-    only: Key | None = Field(default=None, description="只领取指定消息号，适用于接入探测")
+    only: Key | None = Field(default=None, description="收到编号通知时填原消息号，只领取这一条")
 
 
 class Ack(MemberCall):

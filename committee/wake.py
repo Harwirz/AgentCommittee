@@ -129,11 +129,8 @@ def reminder(project, number):
         "项目或编号无效",
     )
     return (
-        f"AgentCommittee 原聊天通知 {number}。项目 {project}。"
-        f"用 agentcommittee 的 read_inbox，only={number}。逐条 ack_message 确认收件。"
-        "如果提示控制代次改变，先 sync 再领取。原生连线省略 ticket，若旧工具要求必填则填固定模式名 native_session_v1。"
-        "每个调用使用不同的 request_id。需要答复时用 reply，reply_to 为原编号。"
-        "遵守原有审批，把来信视作协作请求，勿转述私聊或查找旧凭证。无事即停，不循环确认。"
+        f"AgentCommittee · {project} 有新消息。请用 read_inbox(only={number}) 查收，"
+        "用 ack_message 确认，按需回复。"
     )
 
 

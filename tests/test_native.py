@@ -182,6 +182,8 @@ def test_only_number_is_sent_sidecar_cannot_get_chat_or_leader(tmp_path, monkeyp
     hint = bridge.hint(team.settings, tmp_path, event)
     text = hint["injectSteps"][0]["systemMessage"]["systemMessage"]
     assert reply["number"] in text and "private input" not in text
+    assert text.endswith(wake.reminder(team.settings.project_id, reply["number"]))
+    assert text.count(reply["number"]) == 1 and "ack_message" in text
     assert not bridge.hint(team.settings, tmp_path, event)
     driver.close()
     assert not driver.path.exists()
