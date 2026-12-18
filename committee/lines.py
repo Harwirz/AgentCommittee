@@ -257,10 +257,47 @@ class Lines:
         owner, line_id = self._find("target_hash", address)
         require(not line_id or owner is team, "duplicate", "原聊天已在另一条连线中，请先解绑原连线")
 
-    def _resolve(self, addresses):
+    def _named(self, name, address, owner):
+        """Snapshot eligible seats, without disclosing names or membership to the applicant."""
+        agent, target = address
+        candidates = {}
+        for team in self.teams:
+            if owner and team is not owner:
+                continue
+            with team.store.transaction(write=False) as db:
+                line = current(db)
+                if line["empty"] or line["detached"] or line["name"] != name:
+                    continue
+                actor = binding.member(db, agent)
+                if owner and actor["target_hash"] != native.fingerprint(team, target):
+                    continue
+                if actor["binding_id"] and not owner:
+                    continue
+                candidates[line["id"]] = {
+                    "version": line["version"],
+                    **{k: actor[k] for k in ("generation", "epoch", "binding_id")},
+                }
+                if owner:
+                    link = native.link_for(db, agent)
+                    if link and link["target_hash"] == native.fingerprint(team, target):
+                        return [{"agent_id": agent}], True
+        require(not owner or candidates, "linked", "当前聊天已占用其他连线，请先在控制台核对")
+        return [
+            {
+                "agent_id": agent,
+                "conversation_id": target,
+                "line_name": name,
+                "line_id": next(iter(candidates)) if owner else None,
+                "candidates": candidates,
+            }
+        ], False
+
+    def _resolve(self, addresses, line_name=None):
         owners = {self._find("target_hash", target) for _, target in addresses}
         owners.discard((self.primary, None))
         require(len(owners) <= 1, "duplicate", "两段聊天已分属不同的连线")
+        if line_name is not None:
+            return self._named(line_name, addresses[0], next(iter(owners))[0] if owners else None)
         if not owners:
             return [
                 {"agent_id": name, "conversation_id": target, "line_id": None}
@@ -371,13 +408,15 @@ class Lines:
             if decision:
                 # A missing/expired invitation must not allocate a database.
                 with self.primary.store.transaction(write=False) as db:
+                    row = db.execute(
+                        "SELECT * FROM link_requests WHERE id=? AND expires>?",
+                        (data["proposal"], now),
+                    ).fetchone()
+                    require(row, "proposal", "申请已失效")
                     require(
-                        db.execute(
-                            "SELECT 1 FROM link_requests WHERE id=? AND expires>?",
-                            (data["proposal"], now),
-                        ).fetchone(),
-                        "proposal",
-                        "申请已失效",
+                        "line_name" not in native._request_targets(self.primary, row)[0],
+                        "choice",
+                        "按名称申请只能接入已有连线",
                     )
             team, line = self._new(entries)  # no occupied slot is ever reused
         else:
@@ -398,7 +437,7 @@ class Lines:
                 if data.get("endpoints") is not None:
                     self._pair(team, db, data["endpoints"], data["auto"], now)
             if decision:
-                self._decide(team, db, line, data, now)
+                self._decide(team, db, line, data, now, selected=line_id)
             elif not create:
                 self._edit(team, db, line, action, data, now)
             result = {"line_id": line["id"]} if not decline else {}
@@ -419,7 +458,7 @@ class Lines:
         targets, _ = native.describe(team, db, addresses)
         native.approve(team, db, now, targets, auto)
 
-    def _decide(self, team, db, line, data, now):
+    def _decide(self, team, db, line, data, now, *, selected):
         # SQLite commits the inbox consumption and both seat changes together,
         # including when the operator chose a different database.
         if team is self.primary:
@@ -437,7 +476,27 @@ class Lines:
             targets = native._request_targets(self.primary, row)
             for target in targets:
                 self._available(team, target["conversation_id"])
-            if "line_id" not in targets[0]:
+            if "line_name" in targets[0]:
+                target = targets[0]
+                seat = target["candidates"].get(selected)
+                require(
+                    seat
+                    and selected == line["id"]
+                    and target["line_name"] == line["name"]
+                    and seat["version"] == line["version"],
+                    "stale",
+                    "连线不匹配或已变化，请核对名称并重新申请",
+                )
+                # Compare the original per-seat binding in native.approve. Confirming
+                # the other end may succeed in parallel, but never replaces this seat.
+                targets = [
+                    {
+                        **seat,
+                        "agent_id": target["agent_id"],
+                        "conversation_id": target["conversation_id"],
+                    }
+                ]
+            elif "line_id" not in targets[0]:
                 require(team is self.primary, "stale", "请重新发起连线")
             elif targets[0]["line_id"]:
                 require(targets[0]["line_id"] == line["id"], "stale", "原连线已变，请重新发起")

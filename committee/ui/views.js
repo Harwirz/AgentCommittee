@@ -185,9 +185,9 @@ function empty(s,filter,query) {
   if(query||filter!=='all') return '<div class="empty"><h2>没有匹配的消息</h2><p>试试其他关键词或筛选条件。</p></div>';
   const fresh=s.line.empty;
   const title=fresh?'新建一条连线':s.line.ended!=null?'这条连线没有消息':s.line.linked.length===2?'两端已连接':'等待聊天接入';
-  const note=fresh?'使用插件发起配对，或新建连线后填写两端的会话 ID。':
+  const note=fresh?'先为连线取个名字，再从两个聊天分别申请接入，无需交换会话 ID。':
     s.line.ended!=null?'这条记录已解绑。':s.line.linked.length===2?'可以在这里发送消息，或从任一原聊天开始交流。':
-    '在原聊天用插件发起连线，也可以在成员栏填写会话 ID。';
+    '在待接入的聊天里说「用 committee 把当前聊天接到『'+esc(s.line.name)+'』」，再回这里核对尾号。无需对方 ID。';
   return `<section class="empty"><div class="diagram"><span>C</span>${icon('chat')}<span>A</span></div>
     <h2>${title}</h2><p>${note}</p>
     ${fresh?button('newLine','新建连线','plus','','primary'):''}

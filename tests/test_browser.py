@@ -571,6 +571,89 @@ def test_remember_browser_after_exit_and_service_restart(browser, tmp_path):
             context.close()
 
 
+def test_new_chats_choose_line_by_name_without_exchanging_ids(browser, tmp_path, monkeypatch):
+    from uuid import uuid4
+
+    from committee import desktop
+
+    with serve(tmp_path / "named.db") as (team, client):
+        page, errors = login(browser, team, client)
+
+        def create(name):
+            page.locator("#left [data-act=newLine]").click()
+            page.fill("#editor [name=name]", name)
+            page.click("#editor [type=submit]")
+            page.locator("#dialog").wait_for(state="hidden")
+            return page.locator("#lines [aria-current=page]").get_attribute("data-id")
+
+        def propose(app, name):
+            target = str(uuid4())
+            monkeypatch.setattr(desktop, "client_type", lambda *_: app)
+            meta = (
+                {"threadId": target}
+                if app == "codex"
+                else {
+                    "antigravity.google/conversation_id": target,
+                    "antigravity.google/root_conversation_id": target,
+                }
+            )
+            result = (
+                client.post(
+                    "/mcp",
+                    headers={"Authorization": "", "Accept": "application/json, text/event-stream"},
+                    json={
+                        "jsonrpc": "2.0",
+                        "id": 1,
+                        "method": "tools/call",
+                        "params": {
+                            "name": "connect",
+                            "_meta": meta,
+                            "arguments": request(team, line_name=name),
+                        },
+                    },
+                )
+                .raise_for_status()
+                .json()["result"]["structuredContent"]
+            )
+            assert result["status"] == "pending" and "candidates" not in result
+            card = page.locator("#proposals article").filter(has_text=target[-8:])
+            card.wait_for()
+            assert target not in page.content()
+            return card
+
+        target = create("自然语言处理")
+        other = create("当前打开的另一条")
+        a = propose("codex", "自然语言处理")
+        b = propose("antigravity", "自然语言处理")
+        assert "自然语言处理" in a.inner_text()
+        assert page.locator("#room").inner_text() == "当前打开的另一条"
+        for card in (b, a):
+            card.get_by_role("button", name="确认连线").click()
+            card.wait_for(state="detached")
+        assert page.locator("#lines [aria-current=page]").get_attribute("data-id") == target
+        assert page.locator("#roomState").inner_text() == "已连接"
+        assert not client.get("/api/state", params={"line_id": other}).json()["line"]["bound"]
+        one = create("同名")
+        two = create("同名")
+        duplicate = propose("codex", "同名")
+        duplicate.get_by_role("button", name="选择连线").click()
+        choices = page.locator("#editor [name=target]")
+        assert choices.input_value() == "" and choices.locator("option").count() == 3
+        for line_id in (one, two):
+            row = page.locator(f'#lines [data-act=line][data-id="{line_id}"]')
+            assert line_id[-6:] in row.inner_text()
+            assert line_id[-6:] in choices.locator(f'option[value="{line_id}"]').inner_text()
+        choices.select_option(one)
+        page.click("#editor [type=submit]")
+        duplicate.wait_for(state="detached")
+        assert page.locator("#lines [aria-current=page]").get_attribute("data-id") == one
+        unknown = propose("antigravity", "并不存在 <b>1</b>")
+        assert not unknown.locator("[data-act=approveLink],b").count()
+        assert "没有可用" in unknown.inner_text()
+        assert not errors
+        page.close()
+
+
 def test_approve_link_enable_stop_and_manual_address(browser, tmp_path):
     from uuid import uuid4
 

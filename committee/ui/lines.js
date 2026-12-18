@@ -14,7 +14,7 @@ function status(line) {
   if(line.bound.length===2) return '已配对';
   return line.bound.length?'待接入另一端':'待配对';
 }
-function item(line,id){
+function item(line,id,duplicate){
   const active=line.id===id;
   const count=line.message_count;
   if(active||!lastRead.has(line.id)) lastRead.set(line.id,count);
@@ -23,7 +23,7 @@ function item(line,id){
     <button type="button" class="chooseLine" data-act="line" data-id="${line.id}" ${active?'aria-current="page"':''} title="${esc(line.name)}">
       <span class="titleLine">${icon(line.archived?'archive':line.ended!=null?'chat':'link')}<b>${esc(line.name)}</b>
       ${unread>0?`<em class="unread">+${unread}</em>`:''}</span>
-      <span class="lineMeta">${line.ended!=null?when(line.last):status(line)} · ${count} 条消息</span>
+      <span class="lineMeta">${duplicate?'…'+esc(line.id.slice(-6))+' · ':''}${line.ended!=null?when(line.last):status(line)} · ${count} 条消息</span>
     </button>
     ${mini('lineMenu','管理 '+line.name,'more',line.id)}
   </div>`;
@@ -41,7 +41,9 @@ export function renderList(s){
   const groups=sections.map(([title,items],i)=>{
     if(!items.length) return '';
     const label=`${title} <span>${items.length}</span>`;
-    const list=items.map(l=>item(l,s.line.id)).join('');
+    const counts=new Map();
+    for(const line of items) counts.set(line.name,(counts.get(line.name)||0)+1);
+    const list=items.map(l=>item(l,s.line.id,counts.get(l.name)>1)).join('');
     return i===2?`<details id="archiveGroup" ${open?'open':''}><summary>${label}</summary>${list}</details>`:
       `<section class="lineGroup"><h3>${label}</h3>${list}</section>`;
   }).join('');
@@ -58,15 +60,11 @@ export function renderLines(s){
   const proposals=s.link_requests;
   $('proposals').hidden=!proposals.length;
   $('proposals').innerHTML=proposals.map(p=>{
-    const match=s.lines.find(l=>l.id===p.line_id);
-    const pick=choices(s,p);
-    const stale=p.line_id && (!match || match.ended!=null);
-    const note=stale?'原连线已结束，请重新发起。':match?'接入「'+match.name+'」':
-      pick.length?'选择连线或新建，核对双方尾号。':'核对会话尾号后新建连线。';
+    const {note,blocked,choose}=destination(s,p);
     return `<article class="invitation"><strong>连线申请</strong>
       <p>${esc(note)}</p>
       ${p.targets.map(t=>`<div class="titleLine"><span>${pretty(t.agent_id)}</span><code>…${esc(t.suffix)}</code></div>`).join('')}
-      <div class="row">${stale?'':button('approveLink',pick.length?'选择连线':'确认连线','link',p.id,'primary small')}${button('declineLink','忽略','',p.id,'small')}</div>
+      <div class="row">${blocked?'':button('approveLink',choose?'选择连线':'确认连线','link',p.id,'primary small')}${button('declineLink','忽略','',p.id,'small')}</div>
     </article>`;
   }).join('');
   const line=s.line, closed=line.ended!=null;
@@ -92,21 +90,39 @@ export function renderLines(s){
     `<div class="row wrap">${button('endLine',line.bound.length?'解绑整条连线':'结束连线','',line.id,'small')}</div>`}`;
 }
 
-function choices(s,p){
-  if(p.line_id) return [];
-  return s.lines.filter(l=>l.ended==null&&!l.detached && p.targets.every(t=>!l.bound.includes(t.agent_id)));
+function destination(s,p){
+  const live=s.lines.filter(l=>l.ended==null&&!l.detached);
+  const available=l=>p.targets.every(t=>!l.bound.includes(t.agent_id));
+  if(p.line_name){
+    const matching=live.filter(l=>l.name===p.line_name);
+    const options=matching.filter(l=>p.candidates[l.id]===l.version && (p.line_id===l.id||available(l)));
+    const title='「'+p.line_name+'」';
+    if(!options.length) return {blocked:true,note:title+'没有可用的匹配席位。请核对名称和占用情况后重新申请。'};
+    if(matching.length!==1||Object.keys(p.candidates).length!==1)
+      return {choose:true,options,note:title+'有同名连线，请手动选择。'};
+    return {id:options[0].id,note:'申请接入'+title+'，请核对聊天尾号。'};
+  }
+  if(p.line_id) {
+    const match=live.find(l=>l.id===p.line_id);
+    return match?{id:match.id,note:'接入「'+match.name+'」'}:{blocked:true,note:'原连线已结束，请重新发起。'};
+  }
+  const options=live.filter(available);
+  return options.length?{choose:true,options,note:'选择连线或新建，核对聊天尾号。'}:
+    {id:'new',note:'核对会话尾号后新建连线。'};
 }
 
 export function approve(s,id,send){
   const p=s.link_requests.find(p=>p.id===id);
   if(!p) throw Error('申请已处理或过期');
-  const options=choices(s,p);
+  const target=destination(s,p);
+  if(target.blocked) throw Error(target.note);
   const connect=line_id=>send('decide_link',{line_id,proposal:id,approve:true});
-  if(!options.length) return connect(p.line_id||'new');
+  if(!target.choose) return connect(target.id);
+  const first=p.line_name?'<option value="" selected disabled>选择同名连线</option>':opt('new','＋ 新建连线','new');
   panel('选择连线',`<p>核对原聊天的会话尾号</p>
     ${p.targets.map(t=>`<div class="titleLine">${pretty(t.agent_id)} <code>…${esc(t.suffix)}</code></div>`).join('')}
-    <label>接入位置<select name="target">
-      ${opt('new','＋ 新建连线','new')}${options.map(l=>opt(l.id,l.name+' · '+status(l)+' · '+when(l.created))).join('')}
+    <label>接入位置<select name="target" required>
+      ${first}${target.options.map(l=>opt(l.id,l.name+' · '+status(l)+' · '+when(l.created)+' · '+l.id.slice(-6))).join('')}
     </select></label><p class="note">接入现有连线时，该聊天可以领取分配给它的待收消息。</p>`,
     '确认连线',form=>connect(form.target));
 }
@@ -133,7 +149,7 @@ export function lineAction(s,action,id,send,download){
       ${s.members.map(m=>`<label>${pretty(m.agent_id)} 会话 ID<input name="endpoint_${m.agent_id}" autocomplete="off" spellcheck="false" maxlength="36" placeholder="xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx"></label>`).join('')}
       <label class="labConsent"><input type="checkbox" name="auto" checked><span>新消息到达时，自动通知这两段原聊天。</span></label></details>`:'';
     panel('新建连线',`<label>连线名称<input name="name" required maxlength="100" placeholder="例如，自然语言处理" value="连线 ${number}"></label>
-      <p class="note">可以先创建，再用插件发起配对。每段聊天只能加入一条连线。</p>${manual}`,
+      <p class="note">先建连线，再分别在两个新聊天里说「用 committee 把当前聊天接到『连线名称』」。回这里核对两端尾号即可，无需交换 ID。</p>${manual}`,
       '创建连线',d=>{
         const fields={name:d.name.trim(),line_id:'new'};
         const pairs=s.members.map(m=>[m.agent_id,d['endpoint_'+m.agent_id]?.trim()]).filter(([,value])=>value);

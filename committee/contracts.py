@@ -4,7 +4,7 @@ from typing import Annotated, Literal
 
 from pydantic import Field, StringConstraints, ValidationError
 
-from .config import Name, Strict
+from .config import Label, Name, Strict
 from .errors import Rejected, require
 
 Key = Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9_.-]{1,80}$")]
@@ -39,8 +39,11 @@ class AgentCommand(Command):
 
 
 class Connect(Command):
-    """用当前聊天发起连线。可提供用户指定的对方会话 ID，多人时需指定对方别名。组长确认后生效。"""
+    """把当前聊天接到指定连线时只填 line_name，无需会话 ID。组长核对尾号并确认后生效。"""
 
+    line_name: Label | None = Field(
+        default=None, description="用户指明的现有连线名称，按原文精确匹配。仅申请当前聊天的席位。"
+    )
     peer_conversation_id: str | None = Field(default=None, min_length=1, max_length=256)
     peer_agent: Name | None = None
 

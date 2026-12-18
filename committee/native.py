@@ -194,11 +194,18 @@ def proposals(team, db, now):
             targets = _request_targets(team, row)
         except Rejected:
             continue
+        named = {}
+        if "line_name" in targets[0]:
+            named = {
+                "line_name": targets[0]["line_name"],
+                "candidates": {key: seat["version"] for key, seat in targets[0]["candidates"].items()},
+            }
         result.append(
             {
                 "id": row["id"],
                 "expires": row["expires"],
                 "line_id": targets[0].get("line_id"),
+                **named,
                 "targets": [
                     {"agent_id": t["agent_id"], "suffix": t["conversation_id"][-8:]} for t in targets
                 ],
@@ -230,6 +237,17 @@ def connect(team, identity, params, *, resolve=None):
     """Only propose a route. A signed-in leader must activate it."""
     rid, data = team._validate({"connect": contracts.Connect}, "connect", params)
     require(identity, "identity", "需要核实原聊天", 403)
+    name = data.get("line_name")
+    if name is None:
+        data.pop("line_name", None)  # Preserve request fingerprints from older clients.
+    else:
+        require(resolve, "choice", "请通过连线控制台所在的服务申请")
+        require(
+            not data["peer_conversation_id"] and not data["peer_agent"],
+            "choice",
+            "按名称接入只申请当前聊天，不要同时指定对方",
+            422,
+        )
     origin = adapters.address(identity.source, identity.target)
     sources = [m for m in team.settings.members if m.adapter == identity.source]
     require(len(sources) == 1, "choice", "无法唯一确定发起成员，请在组长页单独指定")
@@ -248,7 +266,7 @@ def connect(team, identity, params, *, resolve=None):
         )
         require(addresses[0][1] != addresses[1][1], "duplicate", "两个端点需要不同的聊天")
     owner = fingerprint(team, origin)
-    selection = resolve(addresses) if resolve else None
+    selection = resolve(addresses, name) if resolve else None
     with team.store.transaction() as db:
         now = team.clock()
         team._expire(db, now)
@@ -277,7 +295,9 @@ def connect(team, identity, params, *, resolve=None):
                 "status": "pending",
                 "proposal": code,
                 "until": deadline,
-                "next": "请在本机组长页核对两端会话尾号并确认连线。无需粘贴凭证。",
+                "next": "请在控制台核对连线名称和本端会话尾号。确认前不能收发，无需粘贴凭证。"
+                if name
+                else "请在本机组长页核对会话尾号并确认连线。无需粘贴凭证。",
             }
 
         return remember(db, "connect/" + owner, rid, data, create)
@@ -289,7 +309,9 @@ def decide(team, db, now, data):
     ).fetchone()
     require(row, "proposal", "连线申请已过期或处理过")
     if data["approve"]:
-        approve(team, db, now, _request_targets(team, row), data["auto"])
+        targets = _request_targets(team, row)
+        require("line_name" not in targets[0], "choice", "请在控制台确认指定连线")
+        approve(team, db, now, targets, data["auto"])
     db.execute("DELETE FROM link_requests WHERE id=?", (data["proposal"],))
     return {"approved": data["approve"]}
 

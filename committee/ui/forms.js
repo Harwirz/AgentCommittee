@@ -112,7 +112,7 @@ function memberData(m,s) {
     ${m.native?button('unlinkNative','临时断开','',m.agent_id,'dangerText'):c.simulation?'':button('linkNative','连接原聊天','link',m.agent_id,'primary')}
     ${c.simulation||m.native||m.binding_id?'':button('probe','收发联调','signal',m.agent_id)}
     ${m.binding_id && !m.native && !c.simulation && m.control==='team'?button('entry','本轮收件','copy',m.agent_id):''}
-    ${m.native||m.binding_id?'':button('pair','手动配对','link',m.agent_id)}
+    ${m.native||m.binding_id?'':button('pair','旧版票据配对','link',m.agent_id)}
     ${button('prompt','复制收件提示','copy',m.agent_id)}
     ${m.binding_id||m.code_until>s.now?button('endLine','解绑整条连线','',s.line.id,'dangerText'):''}
     </div></article>`;

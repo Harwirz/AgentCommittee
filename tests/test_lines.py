@@ -143,6 +143,72 @@ def test_single_endpoint_join_and_task_isolation(tmp_path):
     assert not call(lines, d, "read_inbox")["messages"] and not lines.state(y)["tasks"]
 
 
+def test_named_join_only_original_seat_wins_and_stays_ticketless(tmp_path):
+    lines = directory(tmp_path)
+    other = act(lines, "create_line", name="别的工作")["line_id"]
+    line = act(lines, "create_line", name="自然语言处理")["line_id"]
+    a, rival, b = endpoint("codex"), endpoint("codex"), endpoint("antigravity")
+    pending = [call(lines, who, "connect", line_name="自然语言处理") for who in (a, rival, b)]
+    for invitation in pending:
+        assert invitation["status"] == "pending" and line not in str(invitation)
+    with pytest.raises(Rejected):
+        call(lines, a, "sync")
+    assert not lines.state(line)["line"]["bound"]
+    for wrong in (other, None, "new"):
+        with pytest.raises(Rejected):
+            act(lines, "decide_link", wrong, proposal=pending[0]["proposal"], approve=True)
+
+    def confirm(i):
+        try:
+            act(lines, "decide_link", line, proposal=pending[i]["proposal"], approve=True)
+            return i
+        except Rejected as exc:
+            assert exc.code == "stale"
+
+    with ThreadPoolExecutor(3) as pool:
+        winners = list(pool.map(confirm, (0, 1, 2)))
+    assert winners[2] == 2 and winners.count(None) == 1
+    winner, loser = (a, rival) if winners[0] == 0 else (rival, a)
+    lines = directory(tmp_path)
+    with pytest.raises(Rejected):
+        call(lines, loser, "sync")
+    assert call(lines, winner, "connect", line_name="自然语言处理")["status"] == "linked"
+    with pytest.raises(Rejected):
+        call(lines, winner, "connect", line_name="别的工作")
+    for sender, receiver in [(winner, b), (b, winner)] * 2:
+        result = call(lines, sender, "send_message", to=receiver.source, body="免票测试")
+        batch = call(lines, receiver, "read_inbox", only=result["message_id"])
+        assert [m["id"] for m in batch["messages"]] == [result["message_id"]]
+        receipt = call(lines, receiver, "ack_message", message_id=result["message_id"])
+        assert all("next_ticket" not in response for response in (result, batch, receipt))
+    assert not lines.state(other)["messages"]
+
+
+def test_named_join_never_falls_back_to_renamed_recreated_or_unrelated_line(tmp_path):
+    lines = directory(tmp_path)
+    a = endpoint("codex")
+    x = act(lines, "create_line", name="同名")["line_id"]
+    y = act(lines, "create_line", name="同名")["line_id"]
+    with pytest.raises(Rejected):
+        call(lines, a, "connect", line_name="同名", peer_conversation_id=str(uuid4()))
+    pending = call(lines, a, "connect", line_name="同名")
+    card = lines.state()["link_requests"][0]
+    assert card["line_name"] == "同名" and set(card["candidates"]) == {x, y}
+    assert a.target not in str(card)
+    edit(lines, "rename_line", x, name="改名")
+    edit(lines, "rename_line", x, name="同名")
+    edit(lines, "end_line", y)
+    z = act(lines, "create_line", name="同名")["line_id"]
+    for invalid in (x, y, z):
+        with pytest.raises(Rejected):
+            act(lines, "decide_link", invalid, proposal=pending["proposal"], approve=True)
+    unknown = call(lines, a, "connect", line_name="同")
+    assert unknown.keys() == pending.keys() and not lines.state()["link_requests"][0]["candidates"]
+    with pytest.raises(Rejected):
+        act(lines, "decide_link", x, proposal=unknown["proposal"], approve=True)
+    assert not lines.state(x)["line"]["bound"] and not lines.state(z)["line"]["bound"]
+
+
 def test_history_is_scoped_versioned_readonly_and_deletable(tmp_path):
     lines = directory(tmp_path)
     x, a, b = pair(lines, "甲")
