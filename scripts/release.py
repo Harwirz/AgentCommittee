@@ -7,7 +7,7 @@ import tempfile
 import zipfile
 from pathlib import Path
 
-from committee import __version__
+from committee import __version__, board_setup
 from committee.demo import build
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -44,7 +44,6 @@ FILES = (
     "plugins/.agents/plugins/marketplace.json",
     "plugins/codex/.codex-plugin/plugin.json",
     "plugins/codex/.mcp.json",
-    "plugins/codex/hooks/hooks.json",
     "plugins/codex/skills/committee/SKILL.md",
     "plugins/codex/skills/committee/agents/openai.yaml",
     "plugins/codex/skills/committee-open/SKILL.md",
@@ -128,6 +127,11 @@ def inputs():
             data = source.read_bytes()
             if PRIVATE.search(data) or b"SQLite format 3" in data[:20]:
                 raise ValueError("Possible credential or database in " + path)
+            if path == "lab/.codex/config.toml":
+                # Local opt-in never travels in redistributable packages.
+                data = board_setup._project(data, False)
+                if set(board_setup._parse(data)) != {"mcp_servers"}:
+                    raise ValueError("Unexpected local lab settings")
             if path.endswith(".cmd"):
                 data = data.replace(b"\r\n", b"\n").replace(b"\n", b"\r\n")
             files[path] = data

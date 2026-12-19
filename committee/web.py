@@ -11,6 +11,7 @@ from mcp.server.transport_security import RequestBodyLimitMiddleware
 from starlette.datastructures import Headers
 from starlette.routing import Route
 
+from . import codex_board
 from .authority import OWNER
 from .browser import BrowserAccess
 from .contracts import StopService, parse
@@ -97,7 +98,9 @@ def overview(team, channels, line_id=None):
         if not link or not link["auto"]:
             continue
         adapter = member["adapter"]
-        if not channels.get(adapter):
+        if adapter == "codex" and link.get("turn_active"):
+            route = "ready"
+        elif not channels.get(adapter):
             route = "offline"
         elif adapter == "codex":
             check = checks.get(member["binding_id"])
@@ -116,7 +119,7 @@ def overview(team, channels, line_id=None):
     # merely because the executable exists.
     if "codex" in public:
         public["codex"] = any(
-            m["adapter"] == "codex" and (m.get("native") or {}).get("route") == "local"
+            m["adapter"] == "codex" and (m.get("native") or {}).get("route") in {"local", "ready"}
             for m in state["members"]
         )
     return {**state, "wake_channels": public}
@@ -128,8 +131,10 @@ def make_app(team: Team, admin: str, *, stopping=lambda: False, request_stop=Non
         driver.teams = lambda: lines.teams
     access = BrowserAccess(team, admin)
     dispatch = anyio.Event()
+    board = codex_board.Board(lines, admin, stopping)
 
     def on_delivery(status):
+        board.notify()
         if driver and status in ("queued", "acked"):
             dispatch.set()
 
@@ -148,9 +153,10 @@ def make_app(team: Team, admin: str, *, stopping=lambda: False, request_stop=Non
                 await dispatch.wait()
 
     async def sweep():
-        while True:
+        while not stopping():
             await anyio.to_thread.run_sync(lines.maintain)
             await anyio.sleep(1)
+        board.notify()
 
     @asynccontextmanager
     async def lifespan(_app):
@@ -169,6 +175,15 @@ def make_app(team: Team, admin: str, *, stopping=lambda: False, request_stop=Non
     # Stateless JSON MCP has no server events. Return 405 for a standalone
     # GET instead of leaving a redundant SSE request open during shutdown.
     api.router.routes.append(Route("/mcp", endpoint=manager.asgi_app, methods=["POST"]))
+    board_root = codex_board.PREFIX + "/v1/boards/{board_id}"
+    api.post(board_root + "/notifications")(board.subscribe)
+
+    @api.post(board_root + "/call")
+    async def board_disabled():
+        # Do not consume the body, even for a correctly authenticated sender.
+        return JSONResponse(
+            {"code": "unsupported", "message": "此通道仅推送编号。团队收发请使用 agentcommittee。"}, 403
+        )
 
     @api.get("/")
     async def index():
@@ -300,6 +315,7 @@ def make_app(team: Team, admin: str, *, stopping=lambda: False, request_stop=Non
                 require(data["project_id"] == team.settings.project_id, "project", "项目不匹配", 403)
                 require(data["service_id"] == team.service_id, "instance", "服务已变化，请重新核对")
                 request_stop()
+                board.notify()
                 return {"service_id": team.service_id, "stopping": True}
             operator = request.scope["committee.operator"]
             result = await anyio.to_thread.run_sync(

@@ -117,8 +117,8 @@ def refresh(team, program, previous):
     for row in rows:
         binding = row["binding_id"]
         prior = previous.get(binding)
-        if native.turn_active(row, row["epoch"], team.clock()):
-            # No CLI delivery while the verified hook holds the current turn.
+        if native.turn_active(team, row):
+            # An active native receiver owns this turn.
             # A new queued position is probed if still pending after release.
             if prior:
                 checks[binding] = prior

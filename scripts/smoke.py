@@ -92,7 +92,7 @@ def check(archive, scratch):
         )
         if proc.returncode != 0:
             raise RuntimeError(f"Process failed, status {proc.returncode}, {Path(args[0]).name}")
-        assert b"acl_" not in proc.stdout + proc.stderr
+        assert b"acl_" not in proc.stdout + proc.stderr and b"acb_" not in proc.stdout + proc.stderr
         return proc.stdout.decode("utf8")
 
     assert "登记" in run(app, "setup", text="0\n")
@@ -104,9 +104,16 @@ def check(archive, scratch):
         assert (cache / ".mcp.json").exists()
         try:
             assert "插件已更新" in run(cmd, "/d", "/c", "Connect.cmd", text="5\nY\n")
-            assert (cache / "hooks/hooks.json").read_bytes() == (
-                folder / "plugins/codex/hooks/hooks.json"
-            ).read_bytes()
+            assert not (cache / "hooks/hooks.json").exists()
+            user_config = user / ".codex/config.toml"
+            lab_config = folder / "lab/.codex/config.toml"
+            before = user_config.read_bytes(), lab_config.read_bytes()
+            assert b"agent_message_board" not in before[1]
+            assert "已更新" in run(cmd, "/d", "/c", "Connect.cmd", text="6\n\nY\n")
+            assert b"acb_" in user_config.read_bytes() and b"acb_" not in lab_config.read_bytes()
+            assert b"agent_message_board = true" in lab_config.read_bytes()
+            assert "已更新" in run(cmd, "/d", "/c", "Connect.cmd", text="7\n\nY\n")
+            assert before == (user_config.read_bytes(), lab_config.read_bytes())
             event_id = str(uuid4())
             incoming = json.dumps(
                 dict(
@@ -192,7 +199,7 @@ def check(archive, scratch):
                     .json()
                 )
                 names = {tool["name"] for tool in listing["result"]["tools"]}
-                assert {"check_wake", "codex_checkpoint"} <= names and "set_turn_mode" not in names
+                assert "check_wake" in names and not {"codex_checkpoint", "set_turn_mode"} & names
                 client.headers.update(
                     {
                         "Authorization": "Bearer " + (data / "leader.key").read_text().strip(),
@@ -255,16 +262,16 @@ def check(archive, scratch):
                     assert not check["wake_channels"]["codex"] and target not in str(check)
                     assert check["deliveries"] == state["deliveries"]
                     bound = check["members"][0]
-                    assert bound["native"]["turn_mode"] == "queue"
+                    assert bound["native"]["turn_mode"] == "direct"
                     assert (
                         post(
                             "set_turn_mode",
                             line_id=check["line"]["id"],
-                            mode="quick",
-                            expected_mode="queue",
+                            mode="queue",
+                            expected_mode="direct",
                             **{k: bound[k] for k in ("agent_id", "generation", "binding_id", "epoch")},
                         )["turn_mode"]
-                        == "quick"
+                        == "queue"
                     )
                     post("unbind", agent_id="codex")
                     print("Verified packaged Codex metadata check without dispatch")

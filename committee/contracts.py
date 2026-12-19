@@ -132,7 +132,7 @@ class WakeSetting(LinkTarget):
     auto: bool
 
 
-TurnMode = Literal["queue", "work", "quick"]
+TurnMode = Literal["queue", "direct"]
 
 
 class TurnSetting(LinkTarget):

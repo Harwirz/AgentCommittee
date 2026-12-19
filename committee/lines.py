@@ -8,7 +8,7 @@ import threading
 
 from pydantic import Field
 
-from . import adapters, binding, codex_turn, history, native
+from . import adapters, binding, history, native
 from .authority import OWNER, require_chair
 from .config import Label
 from .contracts import Command, DecideLink, Key
@@ -318,13 +318,6 @@ class Lines:
                     "这条连线已有另一段聊天，请先解绑",
                 )
             return targets, complete
-
-    def checkpoint(self, identity, event, deadline=None):
-        with self.lock:
-            team, line_id = self._find("target_hash", identity.target)
-            if not line_id:
-                return {}
-            return codex_turn.handle(team, identity, event, deadline)
 
     def call(self, action, params, *, identity=None):
         with self.lock:

@@ -1,0 +1,315 @@
+"""Optional local compatibility probe: python -m tests.probe_codex.
+
+Runs an installed Windows Store Codex against a fixed loopback model, a new
+temporary profile and a test service. Accepts no conversation, URL or API key.
+Only the synthetic read/ack operations below can receive a test tool grant.
+"""
+
+import json
+import os
+import queue
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+from contextlib import contextmanager
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from unittest.mock import patch
+from uuid import UUID, uuid4
+
+from committee import board_setup, desktop, wake
+from committee.simulation import lead
+from tests.support import fields, serve
+from tests.test_native import call, link
+
+DELAY = 90000
+ROUNDS = 3
+
+
+def operation(index, mid):
+    return ("read_inbox", {"only": mid}) if index == 1 else ("ack_message", {"message_id": mid})
+
+
+class LocalModel(BaseHTTPRequestHandler):
+    def log_message(self, *_):
+        pass
+
+    def do_GET(self):
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.end_headers()
+        self.wfile.write(b'{"data":[],"models":[]}')
+
+    def do_POST(self):
+        model = self.server
+        request = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        index = len(model.calls)
+        model.calls.append((time.monotonic(), str(request["input"])))
+        self.send_response(200)
+        self.send_header("Content-Type", "text/event-stream")
+        self.send_header("Connection", "close")
+        self.end_headers()
+
+        def event(kind, **body):
+            data = json.dumps({"type": kind, **body})
+            self.wfile.write(f"event: {kind}\ndata: {data}\n\n".encode())
+            self.wfile.flush()
+
+        ref = str(index)
+        response = dict(id="resp_" + ref, object="response", model="synthetic")
+        event("response.created", response={**response, "status": "in_progress", "output": []})
+        if index == 3 * ROUNDS:
+            item = dict(
+                type="message",
+                id="msg_" + ref,
+                role="assistant",
+                content=[{"type": "output_text", "text": "ok", "annotations": []}],
+                status="completed",
+            )
+        else:
+            phase = index % 3
+            namespace, name, args = "clock", "sleep", {"duration_ms": DELAY}
+            if phase:
+                assert model.number in model.calls[-1][1]
+                name, part = operation(phase, model.number)
+                namespace = "mcp__agentcommittee"
+                args = fields(**part)
+                model.expected[phase] = args
+            item = dict(
+                type="function_call",
+                namespace=namespace,
+                name=name,
+                arguments=json.dumps(args),
+                call_id="call_" + ref,
+                id="fc_" + ref,
+                status="completed",
+            )
+        event("response.output_item.done", output_index=0, item=item)
+        event("response.completed", response={**response, "status": "completed", "output": [item]})
+        self.close_connection = True
+
+
+@contextmanager
+def fixed_model():
+    with ThreadingHTTPServer(("127.0.0.1", 0), LocalModel) as server:
+        server.calls = []
+        server.number = None
+        server.expected = {}
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            yield server
+        finally:
+            server.shutdown()
+            thread.join(3)
+
+
+def isolated_profile(root, team, leader, model):
+    work, home, data = root / "lab", root / "codex", root / "data"
+    for path in (work / ".codex", work / ".git", home, data):
+        path.mkdir(parents=True)
+    assert team.settings.port not in (8765, 8766) and team.settings.origin.startswith(
+        "http://127.0.0.1:"
+    )
+    env = {
+        k: v
+        for k, v in os.environ.items()
+        if k.upper()
+        in {
+            "WINDIR",
+            "SYSTEMROOT",
+            "SYSTEMDRIVE",
+            "COMSPEC",
+            "PATH",
+            "PATHEXT",
+            "TEMP",
+            "TMP",
+            "PROCESSOR_ARCHITECTURE",
+            "NUMBER_OF_PROCESSORS",
+            "USERNAME",
+            "PROGRAMFILES",
+            "PROGRAMDATA",
+        }
+    }
+    env.update(
+        CODEX_HOME=str(home),
+        HOME=str(root),
+        USERPROFILE=str(root),
+        LOCALAPPDATA=str(root),
+        APPDATA=str(root),
+        NO_PROXY="127.0.0.1,localhost",
+        HTTP_PROXY="http://127.0.0.1:1",
+        HTTPS_PROXY="http://127.0.0.1:1",
+    )
+    (home / "config.toml").write_text(
+        f"""model_provider = "local_test"
+model = "synthetic"
+sandbox_mode = "read-only"
+[model_providers.local_test]
+name = "Synthetic loopback model"
+base_url = "http://127.0.0.1:{model.server_port}/v1"
+wire_api = "responses"
+requires_openai_auth = false
+request_max_retries = 0
+stream_max_retries = 0
+[analytics]
+enabled = false
+[projects.{json.dumps(str(work))}]
+trust_level = "trusted"
+""",
+        encoding="utf-8",
+    )
+    (work / ".codex/config.toml").write_text(
+        f'[mcp_servers.agentcommittee]\nurl="{team.settings.origin}/mcp"\n', encoding="utf-8"
+    )
+    (data / "leader.key").write_text(leader.headers["Authorization"].split()[1], encoding="ascii")
+    with (
+        patch.dict(os.environ, {"CODEX_HOME": str(home)}),
+        patch.object(board_setup, "Settings", lambda: team.settings),
+    ):
+        board_setup.configure(data, work, True)
+    return work, env
+
+
+def exchange(proc, work, team, leader, model):
+    inbox = queue.Queue()
+
+    def reader():
+        for line in proc.stdout:
+            inbox.put(json.loads(line))
+
+    threading.Thread(target=reader, daemon=True).start()
+
+    def write(**payload):
+        proc.stdin.write(json.dumps(payload).encode() + b"\n")
+        proc.stdin.flush()
+
+    def request(method, **params):
+        seq = uuid4().hex
+        write(method=method, id=seq, params=params)
+        return wait(lambda m: m.get("id") == seq)["result"]
+
+    def wait(check):
+        until = time.monotonic() + 20
+        while time.monotonic() < until:
+            item = inbox.get(timeout=max(0.01, until - time.monotonic()))
+            if "error" in item:
+                raise RuntimeError("Codex rejected the synthetic test request")
+            if "method" in item and "id" in item:
+                assert item["method"] == "mcpServer/elicitation/request"
+                p = item["params"]
+                assert model.number and p["threadId"] == target and p["turnId"] == turn
+                assert p["serverName"] == "agentcommittee"
+                meta = p["_meta"]
+                assert meta["codex_approval_kind"] == "mcp_tool_call"
+                phase = (len(model.calls) - 1) % 3
+                assert phase in (1, 2) and (model.number, phase) not in granted
+                name, extra = operation(phase, model.number)
+                args = meta["tool_params"]
+                assert meta["tool_name"] == name and args == expected[phase]
+                assert all(args[k] == v for k, v in extra.items())
+                granted.add((model.number, phase))
+                write(id=item["id"], result={"action": "accept", "content": {}})
+            if item.get("method") == "turn/started":
+                starts.append(item["params"]["turn"]["id"])
+            if check(item):
+                return item
+        raise TimeoutError("The test thread did not progress")
+
+    starts, granted = [], set()
+    expected = model.expected
+    request(
+        "initialize",
+        clientInfo={"name": "committee_local_probe", "version": "1.0"},
+        capabilities={"experimentalApi": True},
+    )
+    write(method="initialized", params={})
+    new = request(
+        "thread/start", cwd=str(work), modelProvider="local_test", model="synthetic", ephemeral=False
+    )
+    assert new["modelProvider"] == "local_test"
+    target = new["thread"]["id"]
+    UUID(target)
+    link(team, "codex", address=target)
+    sender = link(team, "antigravity", auto=False)
+    lead(team, "set_approval_mode", mode="manual", expected_revision=0)
+    lid = leader.get("/api/state").raise_for_status().json()["line"]["id"]
+    turn = request(
+        "turn/start",
+        threadId=target,
+        effort="persistent",
+        input=[{"type": "text", "text": "Synthetic clock test"}],
+    )["turn"]["id"]
+    released = []
+    for cycle in range(ROUNDS):
+        sleeping = wait(
+            lambda m: m.get("method") == "item/started" and m["params"]["item"]["type"] == "sleep"
+        )
+        assert sleeping["params"]["item"]["durationMs"] == DELAY
+        assert any(m["native"].get("turn_active") for m in team.state()["members"] if m["native"])
+        mid = call(team, sender, "send_message", to="codex", body=f"synthetic-body-{cycle}")[
+            "message_id"
+        ]
+        model.number = mid
+        time.sleep(0.4)
+        assert len(model.calls) == 3 * cycle + 1 and len(team.state()["deliveries"]) == cycle
+        released.append(time.monotonic())
+        leader.post(
+            "/api/decide_message", json=fields(line_id=lid, message_id=mid, approve=True)
+        ).raise_for_status()
+        assert not wake.reserve(team, "codex")
+    done = wait(lambda m: m.get("method") == "turn/completed")["params"]["turn"]
+    assert done["id"] == turn and done["status"] == "completed" and starts == [turn]
+    assert not request("thread/queue/list", threadId=target)["data"]
+    deliveries = team.state()["deliveries"]
+    assert len(deliveries) == ROUNDS and len(model.calls) == 3 * ROUNDS + 1
+    for i, row in enumerate(deliveries):
+        assert row["state"] == "acked" and row["wake_status"] == "pushed"
+        at, text = model.calls[3 * i + 1]
+        assert row["message_id"] in text and f"synthetic-body-{i}" not in text
+        assert f"synthetic-body-{i}" in model.calls[3 * i + 2][1]
+        if i:
+            assert row["notified_at"] - deliveries[i - 1]["notified_at"] >= team.settings.wake_gap
+        print(
+            f"{i + 1}  release to notice {at - released[i]:.3f}s, push to ack {row['acked_at'] - row['notified_at']:.3f}s"
+        )
+    print("Verified one turn, three native sleep wakeups, no queue entries.")
+
+
+def main():
+    if (
+        not __debug__
+        or sys.platform != "win32"
+        or Path(os.environ.get("CONDA_PREFIX", "")).name.lower() != "quantum"
+    ):
+        raise RuntimeError("Use normal Python in the Windows Quantum environment")
+    cmd = desktop.codex_program()
+    if not cmd or not desktop.is_codex(Path(cmd)):
+        raise RuntimeError("The Windows Store Codex client is required")
+    with tempfile.TemporaryDirectory(prefix="committee-native-test-") as name:
+        root = Path(name).resolve()
+        with fixed_model() as model, serve(root / "synthetic.db") as (team, leader):
+            work, env = isolated_profile(root, team, leader, model)
+            with subprocess.Popen(
+                [cmd, "app-server", "--stdio"],
+                env=env,
+                cwd=work,
+                stdin=subprocess.PIPE,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.DEVNULL,
+                creationflags=subprocess.CREATE_NO_WINDOW,
+            ) as proc:
+                try:
+                    exchange(proc, work, team, leader, model)
+                finally:
+                    proc.stdin.close()
+                    try:
+                        proc.wait(timeout=5)
+                    except subprocess.TimeoutExpired:
+                        proc.terminate()
+
+
+if __name__ == "__main__":
+    main()

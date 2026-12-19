@@ -263,6 +263,8 @@ def restore(root, data, config):
 
 
 def run(data):
+    from . import board_setup
+
     require(sys.platform == "win32", "system", "客户端安装器仅用于 Windows")
     portable = bool(getattr(sys, "frozen", False))
     root = (
@@ -274,8 +276,26 @@ def run(data):
     print("3. 撤销上次登记，保留团队数据")
     print("4. 只登记通知程序，插件由你自行安装")
     print("5. 只升级已安装的 Codex 本地插件，保留连线")
-    option = input("选择 1 至 5，其他输入不修改 > ").strip()
-    if option not in {"1", "2", "3", "4", "5"}:
+    print("6. 在指定本地项目开启 Codex 原生来信唤醒（实验功能）")
+    print("7. 撤销指定项目的原生来信唤醒，保留插件和连线")
+    if (data / board_setup.STATE).exists():
+        print("原生来信单独登记。要完全卸载，请先用 7 撤销已选项目，再用 3。")
+    option = input("选择 1 至 7，其他输入不修改 > ").strip()
+    if option not in {"1", "2", "3", "4", "5", "6", "7"}:
+        return
+    if option in {"6", "7"}:
+        folder = input("本地项目目录（直接回车选本包 lab） > ").strip().strip('"')
+        project = Path(folder) if folder else root / "lab"
+        require(project.is_dir(), "path", "找不到项目目录。")
+        print("项目", project.resolve())
+        if option == "6":
+            print("在 Codex 用户配置登记本机地址，只在选定项目启用实验消息板和 multi_agent_v2。")
+            print("项目内的 Codex 聊天可建立订阅，仅已授权的原聊天能收到编号。")
+        else:
+            print("移除该项目的功能开关。撤销最后一个项目时一并移除本机地址。")
+        if input("确认执行请输 Y > ").strip().lower() == "y":
+            board_setup.configure(data, project, option == "6")
+            print("已更新。请在 Codex 重新加载项目配置，回到原聊天，无需重新配对。")
         return
     if option == "5":
         print("通过 Codex 官方管理器原地更新 Agent Committee。不改 Antigravity 或审批设置。")

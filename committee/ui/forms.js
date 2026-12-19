@@ -100,8 +100,8 @@ function memberData(m,s) {
     <span class="badge">${bindingState(m,s.now)}</span></div>
         <p>${m.target_model?'目标模型 '+esc(m.target_model)+' · ':''}实际模型${esc(m.actual_model)}<br>推理强度 ${esc(m.effort)} · ${esc(m.role)}</p>
     <p>${m.native?'原聊天身份 '+(m.native.verified_at?'已核实':'待首次调用核实'):(c.simulation?'模拟收发 ':'本代手动收发 ')+mode(c.verified_receipt||matched)} · 自动通知 ${esc(wake.title)}<br>
-    ${m.native?.turn_mode && m.native.turn_mode!=='queue'?
-      '本轮收件 · 最近插件接入 '+date(m.native.hook_seen)+'<br>在工具结束时送入编号，不强行打断工作。':
+    ${m.native?.turn_mode?
+      (m.native.turn_connected?'原生来信已接入':'当前没有原生来信连接')+' · '+(m.native.turn_mode==='direct'?'直达优先':'仅排队'):
       '忙时追加 '+(c.steer?'已启用':'未启用')+' · 原生干预和实时可见性请在原窗口核实'}</p>
     ${wake.note?`<p class="warning">${esc(wake.note)}</p>`:''}
     ${m.native&&m.counts.uncertain?'<p class="warning">有投递待核实，已暂停后续自动通知。请在未决事项中查看。</p>':''}
@@ -162,13 +162,13 @@ export function memberAction(s,m,action,send) {
   const route={...agent,generation:m.generation,binding_id:m.binding_id};
   if(action==='turnMode') {
     const current=m.native.turn_mode;
-    const choices=[['queue','仅排队（默认）'],['work','本轮收件 · 保留原休眠'],['quick','快速收件 · 每段最多 15 秒']];
+    const choices=[['direct','直达优先'],['queue','仅排队']];
     return panel('Codex 收件方式',
       `<p>只对「${esc(s.line.name)}」里的 Codex 原聊天生效。消息仍按这条连线的审批设置发放。</p>
       ${select('自动通知', 'mode',choices.map(([value,name])=>opt(value,name,current)).join(''))}
-      <p><b>仅排队</b> 等当前轮结束再通知。<br><b>本轮收件</b> 在下一次工具完成时提示编号，长休眠会等到自然醒。<br><b>快速收件</b> 还会把这段聊天里的时钟休眠缩短到每段最多 15 秒，方便持续模式中途收件。实际送达还需要模型响应。</p>
-      <p class="warning">快速收件会影响该聊天的所有时钟休眠，即使没有消息也可能增加模型用量。随时可切回仅排队。</p>
-      <p class="note">本轮与快速收件请使用 Codex 插件 0.3.1。在 Codex 设置 → Hooks 审查 Agent Committee，再在原聊天开始一轮。插件未接入时仍走原队列。</p>`,
+      <p><b>直达优先</b> 把编号推给当前轮。来信可唤醒原生休眠，工作中会在下次模型处理时看到，不打断正在执行的工具。没有活动连接时回到原队列。</p>
+      <p><b>仅排队</b> 等当前轮结束再处理。切换不会重发已通知的消息。</p>
+      <p class="note">${m.native.turn_connected?'原聊天本轮已接入。':'当前没有活动连接。首次使用，请在 Connect.cmd 选 6 为该项目启用原生来信，再重新加载原聊天。'}</p>`,
       '保存方式',d=>d.mode===current?undefined:send('set_turn_mode',{...route,mode:d.mode,expected_mode:current}));
   }
   if(action==='linkNative') return panel('连接 '+label(id)+' 原聊天',

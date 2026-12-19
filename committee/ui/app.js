@@ -4,7 +4,7 @@ import {authorize,enroll,logout,watchLogout} from './access.js';
 import {renderLines,renderList,approve,lineAction,deliveryDetails,refreshDelivery} from './lines.js';
 
 let state=null, selected='', filter='all', quote=null, connection=null, offline=false;
-let timer, writing=false, pending=null;
+let timer, writing=null, pending=null;
 const drafts=new Map();
 let context=null;
 let requested=history.state?.line||'auto', requestNo=0;
@@ -173,7 +173,10 @@ async function watch(signal) {
           const block=buffer.slice(0,i);
           buffer=buffer.slice(i+2);
           const match=block.match(/^data: (\d+)$/m);
-          if (match && !switching) await refresh(offline);
+          // A revision can arrive before the write response has selected the
+          // next line. Keep the event, but refresh only after that transition.
+          if (match && writing) await writing;
+          if (match && !switching && !signal.aborted) await refresh(offline);
           delay=750;
         }
       }
@@ -226,9 +229,10 @@ async function send(action,data) {
   if(state.line.ended!=null&&!['create_line','rename_line','archive_line','delete_line','end_line','decide_link'].includes(action))
     throw Error('这条连线已解绑，仅供回看');
   if (offline) throw Error('服务离线，请等待重新连接');
-  writing=true;
   const fingerprint=JSON.stringify([state.id,action,data]);
   if (pending?.fingerprint!==fingerprint) pending={fingerprint,id:crypto.randomUUID()};
+  let finish;
+  writing=new Promise(resolve=>{ finish=resolve; });
   try {
     const result=await api(action,{project_id:state.id,request_id:pending.id,...data},AbortSignal.timeout(10000));
     if (action==='create_task') { selected=result.task_id; quote=null; setFilter('all'); }
@@ -256,7 +260,7 @@ async function send(action,data) {
     connection=new AbortController();
     watch(connection.signal);
     throw Error('请求结果待核实。请先查看实际记录，避免重复操作。');
-  } finally {writing=false;}
+  } finally {writing=null;finish();}
 }
 function switchPanel(name) {
   document.querySelector('main').dataset.panel=name;

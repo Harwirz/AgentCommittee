@@ -105,7 +105,7 @@ def test_plugin_hook_invocation_in_chinese_directory(registration):
 
 
 def test_real_plugin_manager_in_isolated_profile(registration, tmp_path, monkeypatch):
-    from committee import desktop
+    from committee import board_setup, desktop
     from committee.plugin_catalog import PLUGIN, PLUGIN_VERSION, Catalog
 
     root, data, config = registration
@@ -127,26 +127,32 @@ def test_real_plugin_manager_in_isolated_profile(registration, tmp_path, monkeyp
     before = settings.read_bytes()
     catalog = Catalog(root)
     assert not catalog.exists()
+    # The real plugin manager may insert new TOML tables above an end comment.
+    lab = tmp_path / "isolated-project"
+    lab.mkdir()
+    global_config = home / "config.toml"
+    global_config.write_bytes(b"[features]\nagent_message_board_mcp=false\n")
+    board_setup.configure(data, lab, True)
     # Reproduce a previous installation entirely inside this temporary CODEX_HOME.
     manifest = root / "plugins/codex/.codex-plugin/plugin.json"
     hooks = root / "plugins/codex/hooks/hooks.json"
-    current, declared = manifest.read_bytes(), hooks.read_bytes()
-    manifest.write_text(json.dumps({**json.loads(current), "version": "0.2.0"}), encoding="utf8")
-    hooks.unlink()
+    current = manifest.read_bytes()
+    assert not hooks.exists()
+    manifest.write_text(json.dumps({**json.loads(current), "version": "0.3.1"}), encoding="utf8")
+    hooks.parent.mkdir(exist_ok=True)
+    hooks.write_text('{"hooks": {}}', encoding="utf8")
     catalog.run("marketplace", "add", str(catalog.root))
     catalog.run("add", PLUGIN, read=True)
-    assert catalog.installed()["version"] == "0.2.0"
+    assert catalog.installed()["version"] == "0.3.1"
     manifest.write_bytes(current)
-    earlier = json.loads(declared)
-    earlier["hooks"]["Stop"][0]["hooks"][0]["timeout"] = 3
-    hooks.write_text(json.dumps(earlier), encoding="utf8")
-    catalog.upgrade()
-    hooks.write_bytes(declared)
+    hooks.unlink()
     catalog.upgrade()
     assert catalog.installed()["version"] == PLUGIN_VERSION
     cache = home / "plugins/cache/committee-local/agent-committee" / PLUGIN_VERSION
-    assert (cache / "hooks/hooks.json").read_bytes() == declared
+    assert not (cache / "hooks/hooks.json").exists()
     assert settings.read_bytes() == before
+    board_setup.configure(data, lab, False)
+    assert b"acb_" not in global_config.read_bytes() and catalog.installed()["enabled"]
     catalog.remove()
     assert not catalog.exists()
     setup.install(*registration, lab=False, portable=False, plugins=True)

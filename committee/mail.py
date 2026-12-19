@@ -110,6 +110,7 @@ def recover(db):
     # A restart also ends the exception for prompts already past their deadline.
     db.execute("UPDATE native_wakes SET status='sent' WHERE status='awaiting_read'")
     db.execute("UPDATE native_wakes SET status='in_turn' WHERE status='turn_late'")
+    db.execute("UPDATE native_wakes SET status='pushed' WHERE status='push_late'")
     return db.execute("""UPDATE delivery SET state='uncertain',note='服务重启，先核对接收情况'
                       WHERE state IN ('delivering','claimed')""").rowcount
 
@@ -122,16 +123,17 @@ def expire(db, now, receipt_seconds):
         (now,),
     ).rowcount
     # Codex can legitimately spend the whole receipt window on its prior turn.
-    # Only mark queue or hook submissions whose body has NEVER been claimed.
+    # Only mark queue or stream submissions whose body has NEVER been claimed.
     # Restart, interruption, failed delivery and stale-task paths do not qualify.
     db.execute(
         """UPDATE native_wakes SET status=CASE status
-              WHEN 'in_turn' THEN 'turn_late' ELSE 'awaiting_read' END
+              WHEN 'in_turn' THEN 'turn_late' WHEN 'pushed' THEN 'push_late'
+              ELSE 'awaiting_read' END
            WHERE (message_id,recipient,position) IN (
              SELECT d.message_id,d.recipient,d.position FROM delivery d
              JOIN members m ON m.id=d.recipient AND m.adapter='codex'
              WHERE d.state='delivering' AND d.claimed_at IS NULL AND d.notified_at<=?
-           ) AND status IN ('sent','in_turn')""",
+           ) AND status IN ('sent','in_turn','pushed')""",
         (now - receipt_seconds,),
     )
     return (
@@ -157,7 +159,7 @@ def claim(db, actor, after, limit, now, only=None):
                USING(message_id,recipient,position)
                JOIN messages m ON m.id=d.message_id LEFT JOIN tasks t ON t.id=m.task_id
                WHERE d.recipient=? AND d.message_id=? AND d.state='uncertain'
-               AND w.status IN ('awaiting_read','turn_late') AND d.claimed_at IS NULL
+               AND w.status IN ('awaiting_read','turn_late','push_late') AND d.claimed_at IS NULL
                AND d.generation=? AND d.epoch=? AND w.notified>=?
                AND (m.task_id IS NULL OR t.state NOT IN ('blocked','cancelled','completed')
                     OR m.kind IN ('cancel','close'))""",
@@ -193,7 +195,8 @@ def claim(db, actor, after, limit, now, only=None):
     if late and rows:
         db.execute(
             """UPDATE native_wakes SET status=CASE status
-                   WHEN 'turn_late' THEN 'in_turn' ELSE 'sent' END
+                   WHEN 'turn_late' THEN 'in_turn' WHEN 'push_late' THEN 'pushed'
+                   ELSE 'sent' END
                WHERE message_id=? AND recipient=? AND position=?""",
             (only, actor["id"], late[0]),
         )

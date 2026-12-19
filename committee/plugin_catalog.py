@@ -11,7 +11,7 @@ from .errors import Rejected, require
 NAME = "committee-local"
 PLUGIN = "agent-committee@" + NAME
 # A service-only patch must not invalidate the user's installed desktop plugin.
-PLUGIN_VERSION = "0.3.1"
+PLUGIN_VERSION = "0.4.0"
 
 
 class Catalog:
@@ -54,7 +54,7 @@ class Catalog:
             len(items) == 1
             and items[0]["pluginId"] == PLUGIN
             and Path(items[0]["source"]["path"]).resolve() == self.root / "codex"
-            and items[0]["version"] in {"0.2.0", "0.3.0", PLUGIN_VERSION},
+            and items[0]["version"] in {"0.2.0", "0.3.0", "0.3.1", PLUGIN_VERSION},
             "catalog",
             "已登记的插件版本或来源有变化，请先核对。",
         )
@@ -91,10 +91,10 @@ class Catalog:
         home = Path(os.environ.get("CODEX_HOME") or Path.home() / ".codex")
         cache = home / "plugins/cache" / NAME / "agent-committee" / PLUGIN_VERSION
         try:
-            verified = all(
+            verified = not (cache / "hooks/hooks.json").exists() and all(
                 json.loads((cache / name).read_bytes())
                 == json.loads((self.root / "codex" / name).read_bytes())
-                for name in ("hooks/hooks.json", ".mcp.json", ".codex-plugin/plugin.json")
+                for name in (".mcp.json", ".codex-plugin/plugin.json")
             )
         except (OSError, ValueError):
             verified = False

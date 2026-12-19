@@ -29,8 +29,8 @@ def reserve(team, adapter, *, eligible=None):
         return reserve_in(db, team, adapter, now, eligible=eligible)
 
 
-def reserve_in(db, team, adapter, now, *, eligible=None, inline_binding=None):
-    """The external queue and a verified in-turn hook compete for the same position."""
+def reserve_in(db, team, adapter, now, *, eligible=None, receiver=None):
+    """The ordinary queue and an active native stream compete for the same position."""
     rows = db.execute(
         """SELECT n.*,m.epoch,d.message_id,d.position
         FROM native_links n JOIN members m ON m.id=n.agent_id
@@ -52,10 +52,8 @@ def reserve_in(db, team, adapter, now, *, eligible=None, inline_binding=None):
     ).fetchall()
     for row in rows:
         if adapter == "codex":
-            active = native.turn_active(row, row["epoch"], now)
-            if inline_binding is None and active:
-                continue
-            if inline_binding is not None and (not active or row["binding_id"] != inline_binding):
+            owner = native.receiver(team, row) if row["during_turn"] else None
+            if owner is not receiver:
                 continue
         # A probe must still cover this binding and message at reservation time.
         if eligible is not None and not eligible(row):
@@ -86,7 +84,7 @@ def reserve_in(db, team, adapter, now, *, eligible=None, inline_binding=None):
                 WHERE message_id=? AND recipient=? AND position=? AND state='queued'""",
             (now, row["generation"], row["epoch"], notice.message_id, name, notice.position),
         )
-        status = "in_turn" if inline_binding else "dispatching"
+        status = "pushed" if receiver is not None else "dispatching"
         db.execute(
             "INSERT INTO native_wakes VALUES(?,?,?,?,?)",
             (notice.message_id, name, notice.position, now, status),

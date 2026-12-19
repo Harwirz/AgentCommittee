@@ -80,21 +80,16 @@ def configure(team, db, now, action, data):
         return {"agent_id": name, "linked": False}
     if action == "set_turn_mode":
         require(previous and row["adapter"] == "codex", "adapter", "仅适用于已连线的 Codex 原聊天")
-        require(previous["turn_mode"] == data["expected_mode"], "stale", "收件方式已变化，请重新核对")
+        require(turn_mode(previous) == data["expected_mode"], "stale", "收件方式已变化，请重新核对")
         require(data["mode"] == "queue" or previous["auto"], "wake", "请先开启自动唤醒")
         db.execute(
-            """UPDATE native_links SET turn_mode=?,turn_key=NULL,turn_epoch=NULL,
-               turn_until=NULL,hook_seen=NULL WHERE agent_id=?""",
-            (data["mode"], name),
+            "UPDATE native_links SET during_turn=? WHERE agent_id=?",
+            (data["mode"] == "direct", name),
         )
         return {"agent_id": name, "turn_mode": data["mode"]}
     if action == "set_wake":
         require(previous, "link", "请先指定原聊天")
-        db.execute(
-            """UPDATE native_links SET auto=?,status=NULL,turn_key=NULL,
-               turn_epoch=NULL,turn_until=NULL WHERE agent_id=?""",
-            (data["auto"], name),
-        )
+        db.execute("UPDATE native_links SET auto=?,status=NULL WHERE agent_id=?", (data["auto"], name))
         return {"agent_id": name, "auto": data["auto"]}
     require(not previous, "linked", "请先断开当前连线，不能直接替换原聊天")
     require(not row["busy"] and row["control"] == "team", "control", "请先核对当前工作或接管状态")
@@ -174,17 +169,23 @@ def seen(db, actor, now, action):
     )
 
 
-def turn_active(link, epoch, now):
-    return bool(
-        link["auto"]
-        and link["turn_mode"] != "queue"
-        and link["turn_epoch"] == epoch
-        and link["turn_key"]
-        and link["turn_until"] > now
-    )
+def turn_mode(link):
+    return "direct" if link["during_turn"] else "queue"
 
 
-def public(db, row, now):
+def receiver(team, link):
+    # A temporary unlink may retain the binding ID, but never the sealed address.
+    active = team.receivers.get(link["binding_id"])
+    if active is not None and active.seal == link["sealed_target"]:
+        return active
+    return None
+
+
+def turn_active(team, link):
+    return bool(link["auto"] and link["during_turn"] and receiver(team, link) is not None)
+
+
+def public(team, db, row):
     link = link_for(db, row["id"])
     if not link:
         return None
@@ -198,9 +199,9 @@ def public(db, row, now):
         "sync_needed": link["synced_epoch"] != row["epoch"],
         **(
             {
-                "turn_mode": link["turn_mode"],
-                "hook_seen": link["hook_seen"],
-                "turn_active": turn_active(link, row["epoch"], now),
+                "turn_mode": turn_mode(link),
+                "turn_active": turn_active(team, link),
+                "turn_connected": receiver(team, link) is not None,
             }
             if row["adapter"] == "codex"
             else {}

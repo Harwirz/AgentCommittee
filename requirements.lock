@@ -31,6 +31,7 @@ referencing==0.37.0
 rpds-py==0.30.0
 sse-starlette==3.5.1
 starlette==1.7.0
+tomli==2.5.0
 typing-extensions==4.16.0
 typing-inspection==0.4.5
 uvicorn==0.54.0

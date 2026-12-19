@@ -11,10 +11,11 @@ export const status = {pending:'待接受',running:'执行中',blocked:'阻塞',
 export const receipts = {queued:'已入队',delivering:'投递中',claimed:'已领取',acked:'已确认',uncertain:'待核实',invalid:'已失效'};
 export function receiptLabel(s,d){
   if(s.line.ended!=null&&d.state==='queued') return '未送达';
+  if(d.state==='delivering'&&d.wake_status==='pushed') return '已推送当前轮';
   if(d.state==='delivering'&&d.wake_status==='in_turn') return '已通知当前轮';
   if(d.state==='delivering'&&d.wake_status==='sent'&&s.members.some(m=>m.agent_id===d.recipient&&m.adapter==='codex'))
     return '已进入 Codex 提示队列';
-  if(d.state==='uncertain'&&['awaiting_read','turn_late'].includes(d.wake_status)) return '原聊天尚未领取';
+  if(d.state==='uncertain'&&['awaiting_read','turn_late','push_late'].includes(d.wake_status)) return '原聊天尚未领取';
   return receipts[d.state];
 }
 export const verdicts = {pass:'通过',return:'退回',dispute:'有分歧'};
@@ -67,7 +68,7 @@ function relative(now,ts) {
 export function wakeInfo(m) {
   const n=m?.native;
   if (!n?.auto) return {title:'未开启',note:''};
-  if (n.turn_active) return {title:'本轮收件已接入',ready:true};
+  if (n.turn_active) return {title:'本轮已接入直达',ready:true};
   switch(n.route) {
     case 'local': return {title:'本机已定位原聊天',ready:true};
     case 'ready': return {title:'通知组件在线',ready:true};
@@ -105,11 +106,12 @@ export function renderBar(s) {
 
 function turnButton(n,id) {
   if (!n?.auto || !n.turn_mode) return '';
-  const mode={queue:'仅排队',work:'本轮收件',quick:'快速收件'}[n.turn_mode];
-  const phase=n.turn_mode==='queue'?'':n.turn_active?' · 本轮已接入':n.hook_seen?' · 待下一轮':' · 等待插件接入';
+  const mode=n.turn_mode==='direct'?'直达优先':'仅排队';
+  const phase=n.turn_mode==='queue'?'':n.turn_active?' · 本轮已接入':' · 当前走队列';
   return button('turnMode',`收件方式 · ${mode}${phase}`,'',id,'linkRow offerLink');
 }
 function noticeState(status) {
+  if(status==='pushed') return '已推送当前轮，等待原聊天领取。';
   if(status==='in_turn') return '已向当前轮提示编号，等原聊天领取。';
   if(status==='sent') return '提示已进入 Codex 队列。等当前轮结束后自动查收，通常无需点「引导」。';
   return '正在投递，等原聊天确认收件。';
@@ -122,7 +124,7 @@ function memberCard(m,s) {
   const direct=m.native, canLink=m.capabilities.native_link;
   const pending=!held && !m.capabilities.simulation && !m.counts.queued ? pendingWork(s,id) : [];
   const timing=direct?.turn_active&&!s.paused&&!m.busy?'active':m.timing || (s.paused?'paused':m.busy?'next_turn':'manual');
-  const dispatch={active:'等待工具完成后通知当前轮',manual:'等待原会话领取',next_turn:'忙碌中，等待下一轮领取',paused:'全组已暂停派发',expired:'等待原会话领取新票',unbound:'等待接入'};
+  const dispatch={active:'待推送当前轮',manual:'等待原会话领取',next_turn:'忙碌中，等待下一轮领取',paused:'全组已暂停派发',expired:'等待原会话领取新票',unbound:'等待接入'};
   return `<article class="member ${held?'locked':''}">
     <div class="row">${avatar(id)}
       <div class="grow"><h3>${pretty(id)} ${m.busy?'<em>忙碌</em>':''}</h3>
