@@ -100,10 +100,13 @@ def check(archive, scratch):
         assert "已登记" in run(cmd, "/d", "/c", "Connect.cmd", text="1\nY\n")
         plugin = user / ".gemini/config/plugins/committee"
         assert (plugin / "plugin.json").exists()
-        assert (
-            user / ".codex/plugins/cache/committee-local/agent-committee" / PLUGIN_VERSION / ".mcp.json"
-        ).exists()
+        cache = user / ".codex/plugins/cache/committee-local/agent-committee" / PLUGIN_VERSION
+        assert (cache / ".mcp.json").exists()
         try:
+            assert "插件已更新" in run(cmd, "/d", "/c", "Connect.cmd", text="5\nY\n")
+            assert (cache / "hooks/hooks.json").read_bytes() == (
+                folder / "plugins/codex/hooks/hooks.json"
+            ).read_bytes()
             event_id = str(uuid4())
             incoming = json.dumps(
                 dict(
@@ -188,7 +191,8 @@ def check(archive, scratch):
                     .raise_for_status()
                     .json()
                 )
-                assert "check_wake" in {tool["name"] for tool in listing["result"]["tools"]}
+                names = {tool["name"] for tool in listing["result"]["tools"]}
+                assert {"check_wake", "codex_checkpoint"} <= names and "set_turn_mode" not in names
                 client.headers.update(
                     {
                         "Authorization": "Bearer " + (data / "leader.key").read_text().strip(),
@@ -250,6 +254,18 @@ def check(archive, scratch):
                     assert check["members"][0]["native"]["route"] == "not_local"
                     assert not check["wake_channels"]["codex"] and target not in str(check)
                     assert check["deliveries"] == state["deliveries"]
+                    bound = check["members"][0]
+                    assert bound["native"]["turn_mode"] == "queue"
+                    assert (
+                        post(
+                            "set_turn_mode",
+                            line_id=check["line"]["id"],
+                            mode="quick",
+                            expected_mode="queue",
+                            **{k: bound[k] for k in ("agent_id", "generation", "binding_id", "epoch")},
+                        )["turn_mode"]
+                        == "quick"
+                    )
                     post("unbind", agent_id="codex")
                     print("Verified packaged Codex metadata check without dispatch")
                 assert post("stop", service_id=state["service_id"])["stopping"]

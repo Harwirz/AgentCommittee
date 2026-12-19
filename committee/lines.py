@@ -8,7 +8,7 @@ import threading
 
 from pydantic import Field
 
-from . import adapters, binding, history, native
+from . import adapters, binding, codex_turn, history, native
 from .authority import OWNER, require_chair
 from .config import Label
 from .contracts import Command, DecideLink, Key
@@ -319,6 +319,13 @@ class Lines:
                 )
             return targets, complete
 
+    def checkpoint(self, identity, event, deadline=None):
+        with self.lock:
+            team, line_id = self._find("target_hash", identity.target)
+            if not line_id:
+                return {}
+            return codex_turn.handle(team, identity, event, deadline)
+
     def call(self, action, params, *, identity=None):
         with self.lock:
             if action == "connect":
@@ -350,7 +357,7 @@ class Lines:
                 return self._manage(entries, action, fields, line_id, operator)
             team, line = self._lookup(entries, line_id)
             require(line["ended"] is None, "closed", "已解绑的连线仅供查阅")
-            if action in {"set_approval_mode", "decide_message"}:
+            if action in {"set_approval_mode", "decide_message", "set_turn_mode"}:
                 require(line_id and not line["empty"], "line", "请指定当前连线")
             if line_id is None:
                 require(

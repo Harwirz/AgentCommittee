@@ -322,7 +322,7 @@ async function act(action,id) {
     case 'versions': case 'return': case 'close': case 'cancel': case 'reassign':
       manageTask(state,action,task,send); break;
     case 'pair': case 'probe': case 'entry': case 'hold': case 'resume': case 'unbind':
-    case 'linkNative': case 'unlinkNative': case 'toggleWake':
+    case 'linkNative': case 'unlinkNative': case 'toggleWake': case 'turnMode':
       memberAction(state,person,action,send); break;
     case 'approveLink': return approve(state,id,send);
     case 'declineLink':

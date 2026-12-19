@@ -44,6 +44,7 @@ FILES = (
     "plugins/.agents/plugins/marketplace.json",
     "plugins/codex/.codex-plugin/plugin.json",
     "plugins/codex/.mcp.json",
+    "plugins/codex/hooks/hooks.json",
     "plugins/codex/skills/committee/SKILL.md",
     "plugins/codex/skills/committee/agents/openai.yaml",
     "plugins/codex/skills/committee-open/SKILL.md",

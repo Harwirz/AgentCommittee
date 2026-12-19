@@ -1,6 +1,7 @@
 """Use the local Codex plugin manager. Never edit the application's own files."""
 
 import json
+import os
 import subprocess
 from pathlib import Path
 
@@ -10,7 +11,7 @@ from .errors import Rejected, require
 NAME = "committee-local"
 PLUGIN = "agent-committee@" + NAME
 # A service-only patch must not invalidate the user's installed desktop plugin.
-PLUGIN_VERSION = "0.2.0"
+PLUGIN_VERSION = "0.3.1"
 
 
 class Catalog:
@@ -53,7 +54,7 @@ class Catalog:
             len(items) == 1
             and items[0]["pluginId"] == PLUGIN
             and Path(items[0]["source"]["path"]).resolve() == self.root / "codex"
-            and items[0]["version"] == PLUGIN_VERSION,
+            and items[0]["version"] in {"0.2.0", "0.3.0", PLUGIN_VERSION},
             "catalog",
             "已登记的插件版本或来源有变化，请先核对。",
         )
@@ -66,13 +67,38 @@ class Catalog:
         self.check_free()
         self.run("marketplace", "add", str(self.root))
         require(self.exists() and not self.installed(), "catalog", "安装前已有同名插件。")
+        self._enable()
+
+    def upgrade(self):
+        require(self.exists(), "catalog", "请先登记本地 Codex 插件。")
+        current = self.installed()
+        require(current and current["enabled"], "plugin", "仅支持更新已启用的同一来源插件。")
+        # Local catalogs can expose the new version before a rebuild of the
+        # same version has reached the cache. Official add also refreshes it.
+        self._enable()
+
+    def _enable(self):
         added = self.run("add", PLUGIN, read=True)
         current = self.installed()
         require(
-            added["pluginId"] == PLUGIN and current and current["enabled"],
+            added["pluginId"] == PLUGIN
+            and current
+            and current["enabled"]
+            and current["version"] == PLUGIN_VERSION,
             "plugin",
-            "Codex 已登记但尚未启用该插件。",
+            "Codex 未能启用新版插件，请核对本地目录和版本。",
         )
+        home = Path(os.environ.get("CODEX_HOME") or Path.home() / ".codex")
+        cache = home / "plugins/cache" / NAME / "agent-committee" / PLUGIN_VERSION
+        try:
+            verified = all(
+                json.loads((cache / name).read_bytes())
+                == json.loads((self.root / "codex" / name).read_bytes())
+                for name in ("hooks/hooks.json", ".mcp.json", ".codex-plugin/plugin.json")
+            )
+        except (OSError, ValueError):
+            verified = False
+        require(verified, "plugin", "无法确认 Codex 已加载本地插件的最新文件，请在应用中核对。")
 
     def remove(self):
         if not self.exists():

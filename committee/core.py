@@ -28,7 +28,11 @@ class Team:
         self.store = Store(path, settings, clock)
         self._secret = secret or secrets.token_bytes(32)
         with self.store.transaction() as db:
-            if mail.recover(db):
+            reset = db.execute(
+                """UPDATE native_links SET turn_key=NULL,turn_epoch=NULL,turn_until=NULL,
+                   hook_seen=NULL WHERE hook_seen IS NOT NULL"""
+            ).rowcount
+            if mail.recover(db) or reset:
                 self.store.changed(db)
             self._expire(db, self.clock())
 
@@ -278,6 +282,11 @@ class Team:
         if (
             binding.expire(db, now)
             + db.execute("DELETE FROM link_requests WHERE expires<=?", (now,)).rowcount
+            + db.execute(
+                """UPDATE native_links SET turn_key=NULL,turn_epoch=NULL,turn_until=NULL
+                   WHERE turn_until<=?""",
+                (now,),
+            ).rowcount
             + mail.expire(db, now, self.settings.receipt_seconds)
             + approvals.expire(db, now)
             + tasks.expire(db, now)
@@ -299,7 +308,7 @@ class Team:
         now = self.clock()
         for config in self.settings.members:
             row = binding.member(db, config.agent_id)
-            link = native.public(db, row)
+            link = native.public(db, row, now)
             counts = {
                 r[0]: r[1]
                 for r in db.execute(

@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "agent-committee"
-version = "0.4.1"
+version = "0.5.0"
 description = "Local, explicit team collaboration for user-selected native sessions"
 requires-python = ">=3.10"
 dependencies = [

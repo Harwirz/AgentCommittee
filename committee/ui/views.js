@@ -11,9 +11,10 @@ export const status = {pending:'待接受',running:'执行中',blocked:'阻塞',
 export const receipts = {queued:'已入队',delivering:'投递中',claimed:'已领取',acked:'已确认',uncertain:'待核实',invalid:'已失效'};
 export function receiptLabel(s,d){
   if(s.line.ended!=null&&d.state==='queued') return '未送达';
+  if(d.state==='delivering'&&d.wake_status==='in_turn') return '已通知当前轮';
   if(d.state==='delivering'&&d.wake_status==='sent'&&s.members.some(m=>m.agent_id===d.recipient&&m.adapter==='codex'))
     return '已进入 Codex 提示队列';
-  if(d.state==='uncertain'&&d.wake_status==='awaiting_read') return '原聊天尚未领取';
+  if(d.state==='uncertain'&&['awaiting_read','turn_late'].includes(d.wake_status)) return '原聊天尚未领取';
   return receipts[d.state];
 }
 export const verdicts = {pass:'通过',return:'退回',dispute:'有分歧'};
@@ -66,6 +67,7 @@ function relative(now,ts) {
 export function wakeInfo(m) {
   const n=m?.native;
   if (!n?.auto) return {title:'未开启',note:''};
+  if (n.turn_active) return {title:'本轮收件已接入',ready:true};
   switch(n.route) {
     case 'local': return {title:'本机已定位原聊天',ready:true};
     case 'ready': return {title:'通知组件在线',ready:true};
@@ -101,6 +103,17 @@ export function renderBar(s) {
     <span class="leader">${avatar('leader',true)}组长</span>${mini('logout','退出控制台','logout')}`;
 }
 
+function turnButton(n,id) {
+  if (!n?.auto || !n.turn_mode) return '';
+  const mode={queue:'仅排队',work:'本轮收件',quick:'快速收件'}[n.turn_mode];
+  const phase=n.turn_mode==='queue'?'':n.turn_active?' · 本轮已接入':n.hook_seen?' · 待下一轮':' · 等待插件接入';
+  return button('turnMode',`收件方式 · ${mode}${phase}`,'',id,'linkRow offerLink');
+}
+function noticeState(status) {
+  if(status==='in_turn') return '已向当前轮提示编号，等原聊天领取。';
+  if(status==='sent') return '提示已进入 Codex 队列。等当前轮结束后自动查收，通常无需点「引导」。';
+  return '正在投递，等原聊天确认收件。';
+}
 function memberCard(m,s) {
   const id=m.agent_id, held=m.control!=='team', canRead=!!m.native?.verified_at || m.binding_id&&m.ticket_until>s.now;
   const inflight=m.adapter==='codex'&&s.deliveries.find(d=>d.recipient===id&&['delivering','uncertain'].includes(d.state));
@@ -108,8 +121,8 @@ function memberCard(m,s) {
   const warn=m.native && (m.counts.uncertain || wake.note);
   const direct=m.native, canLink=m.capabilities.native_link;
   const pending=!held && !m.capabilities.simulation && !m.counts.queued ? pendingWork(s,id) : [];
-  const timing=m.timing || (s.paused?'paused':m.busy?'next_turn':'manual');
-  const dispatch={manual:'等待原会话领取',next_turn:'忙碌中，等待下一轮领取',paused:'全组已暂停派发',expired:'等待原会话领取新票',unbound:'等待接入'};
+  const timing=direct?.turn_active&&!s.paused&&!m.busy?'active':m.timing || (s.paused?'paused':m.busy?'next_turn':'manual');
+  const dispatch={active:'等待工具完成后通知当前轮',manual:'等待原会话领取',next_turn:'忙碌中，等待下一轮领取',paused:'全组已暂停派发',expired:'等待原会话领取新票',unbound:'等待接入'};
   return `<article class="member ${held?'locked':''}">
     <div class="row">${avatar(id)}
       <div class="grow"><h3>${pretty(id)} ${m.busy?'<em>忙碌</em>':''}</h3>
@@ -124,7 +137,7 @@ function memberCard(m,s) {
     ${held?`<p class="warning">已停止新派发，原有工作需另行核实。${m.resume_requested?'已申请恢复。':''}</p>`:''}
     ${!held&&wake.note?`<p class="warning">${esc(wake.note)}</p>`:''}
     ${!held&&direct&&m.counts.uncertain?`<p class="warning">${inflight?.wake_status==='awaiting_read'?'提示已排队较久，后续通知暂停。请检查原聊天状态，勿重复发送。':'上次投递待核实，后续通知暂停。不会自动重发。'}</p>`:''}
-    ${!held&&direct&&m.counts.delivering?`<p class="note">${inflight?.wake_status==='sent'?'提示已进入 Codex 队列。等当前轮结束后自动查收，通常无需点「引导」。':'正在投递，等原聊天确认收件。'}</p>`:''}
+    ${!held&&direct&&m.counts.delivering?`<p class="note">${noticeState(inflight?.wake_status)}</p>`:''}
     ${m.entry_pending?`<p class="note">${m.review_entry?'已生成复核指令，等待原聊天提交结论':'已生成指令，原聊天尚未同步'}。${time(m.ticket_until)} 前有效。若正在处理，请勿重复生成。</p>`:
        !held && !warn && !wake.checking && m.counts.queued && dispatch[timing]?`<p class="note">${dispatch[timing]}</p>`:''}
     ${pending.length ? button('task',`${pending.length} 项待办 · ${status[pending[0].state]}`,'list',pending[0].id,'linkRow workPending'):''}
@@ -135,6 +148,7 @@ function memberCard(m,s) {
         m.binding_id?button('prompt','收件提示','copy',id,'small'):canLink?button('linkNative','连接原聊天','link',id,'small'):button('pair','配对','link',id,'small')}
       ${mini('member',label(id)+' 接入管理','more',id)}
     </div>
+    ${held?'':turnButton(direct,id)}
     ${!held&&!direct&&canLink&&m.binding_id?button('linkNative','连接原聊天','link',id,'linkRow offerLink'):''}
   </article>`;
 }

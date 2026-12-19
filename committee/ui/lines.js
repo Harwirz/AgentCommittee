@@ -203,10 +203,12 @@ export function deliveryDetails(s,id){
 
 function deliveryHint(s,d) {
   if(s.line.ended!=null||!s.members.some(m=>m.agent_id===d.recipient&&m.adapter==='codex')) return '';
+  if(d.state==='delivering'&&d.wake_status==='in_turn')
+    return '插件已向当前轮提示编号，正在等待原聊天领取和确认。无需点「引导」。';
   if(d.state==='delivering'&&d.wake_status==='sent')
     return '通常无需点「引导」。长时间未领取时，检查原聊天是否已停止或正等待工具许可。';
-  if(d.state==='uncertain'&&d.wake_status==='awaiting_read')
-    return '只要原聊天、控制状态和消息仍有效，就能按排队编号首次领取。请勿重复发送。';
+  if(d.state==='uncertain'&&['awaiting_read','turn_late'].includes(d.wake_status))
+    return '只要原聊天、控制状态和消息仍有效，就能按原编号首次领取。请勿重复发送。';
   return '';
 }
 

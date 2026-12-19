@@ -100,7 +100,9 @@ function memberData(m,s) {
     <span class="badge">${bindingState(m,s.now)}</span></div>
         <p>${m.target_model?'目标模型 '+esc(m.target_model)+' · ':''}实际模型${esc(m.actual_model)}<br>推理强度 ${esc(m.effort)} · ${esc(m.role)}</p>
     <p>${m.native?'原聊天身份 '+(m.native.verified_at?'已核实':'待首次调用核实'):(c.simulation?'模拟收发 ':'本代手动收发 ')+mode(c.verified_receipt||matched)} · 自动通知 ${esc(wake.title)}<br>
-    忙时追加 ${c.steer?'已启用':'未启用'} · 原生干预和实时可见性请在原窗口核实</p>
+    ${m.native?.turn_mode && m.native.turn_mode!=='queue'?
+      '本轮收件 · 最近插件接入 '+date(m.native.hook_seen)+'<br>在工具结束时送入编号，不强行打断工作。':
+      '忙时追加 '+(c.steer?'已启用':'未启用')+' · 原生干预和实时可见性请在原窗口核实'}</p>
     ${wake.note?`<p class="warning">${esc(wake.note)}</p>`:''}
     ${m.native&&m.counts.uncertain?'<p class="warning">有投递待核实，已暂停后续自动通知。请在未决事项中查看。</p>':''}
     ${c.number_wake?'<p class="note">自动唤醒需要启用官方 Sidecar。只发送编号，收件后单独确认。</p>':''}
@@ -123,7 +125,7 @@ export function diagnostics(s,member=null) {
     ${button('checkPrompt','复制连接检查指令','copy')}
     ${(!member||member.adapter==='codex')?button('wakePrompt','复制 Codex 唤醒检查指令','copy'):''}
     ${(!member||member.adapter==='codex')?'<p class="note">换聊天前，可在候选 Codex 聊天里检查本机能否定位它。不会更改已有连线或发出测试消息。</p>':''}
-    <p class="note">用插件发起连线，或在成员卡片填入原聊天 ID。忙碌时新消息排到下一轮。未确认的投递不会自动重发。</p>`;
+    <p class="note">用插件发起连线，或在成员卡片填入原聊天 ID。默认排到下一轮，Codex 可选本轮收件。未确认的投递不会自动重发。</p>`;
   return panel(member?'成员接入管理':'连接诊断',intro+(member?[member]:s.members).map(m=>memberData(m,s)).join('')+
     `<small>任务超时 ${s.limits.timeout_minutes} 分钟 · 回执期限 ${s.limits.receipt_seconds} 秒 · 最大委派深度 ${s.limits.max_depth} · 接入实测见 docs/compatibility.md</small>`);
 }
@@ -158,6 +160,17 @@ export function reviewEntry(s,id,send) {
 export function memberAction(s,m,action,send) {
   const id=m.agent_id, agent={agent_id:id,epoch:m.epoch};
   const route={...agent,generation:m.generation,binding_id:m.binding_id};
+  if(action==='turnMode') {
+    const current=m.native.turn_mode;
+    const choices=[['queue','仅排队（默认）'],['work','本轮收件 · 保留原休眠'],['quick','快速收件 · 每段最多 15 秒']];
+    return panel('Codex 收件方式',
+      `<p>只对「${esc(s.line.name)}」里的 Codex 原聊天生效。消息仍按这条连线的审批设置发放。</p>
+      ${select('自动通知', 'mode',choices.map(([value,name])=>opt(value,name,current)).join(''))}
+      <p><b>仅排队</b> 等当前轮结束再通知。<br><b>本轮收件</b> 在下一次工具完成时提示编号，长休眠会等到自然醒。<br><b>快速收件</b> 还会把这段聊天里的时钟休眠缩短到每段最多 15 秒，方便持续模式中途收件。实际送达还需要模型响应。</p>
+      <p class="warning">快速收件会影响该聊天的所有时钟休眠，即使没有消息也可能增加模型用量。随时可切回仅排队。</p>
+      <p class="note">本轮与快速收件请使用 Codex 插件 0.3.1。在 Codex 设置 → Hooks 审查 Agent Committee，再在原聊天开始一轮。插件未接入时仍走原队列。</p>`,
+      '保存方式',d=>d.mode===current?undefined:send('set_turn_mode',{...route,mode:d.mode,expected_mode:current}));
+  }
   if(action==='linkNative') return panel('连接 '+label(id)+' 原聊天',
     `<p>加入「${esc(s.line.name)}」。只使用你选定的原聊天 ID。连线后，该聊天可读取分配给自己的团队消息并回复，组长能看到双方发送的内容。</p>
     <label>${pretty(id)} 会话 ID<input name="conversation_id" autocomplete="off" spellcheck="false" required maxlength="36" pattern="[a-fA-F0-9]{8}(-[a-fA-F0-9]{4}){3}-[a-fA-F0-9]{12}" placeholder="xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx"></label>

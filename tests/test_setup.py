@@ -106,7 +106,7 @@ def test_plugin_hook_invocation_in_chinese_directory(registration):
 
 def test_real_plugin_manager_in_isolated_profile(registration, tmp_path, monkeypatch):
     from committee import desktop
-    from committee.plugin_catalog import Catalog
+    from committee.plugin_catalog import PLUGIN, PLUGIN_VERSION, Catalog
 
     root, data, config = registration
     cli = desktop.codex_program()
@@ -126,6 +126,28 @@ def test_real_plugin_manager_in_isolated_profile(registration, tmp_path, monkeyp
     settings = config / "config.json"
     before = settings.read_bytes()
     catalog = Catalog(root)
+    assert not catalog.exists()
+    # Reproduce a previous installation entirely inside this temporary CODEX_HOME.
+    manifest = root / "plugins/codex/.codex-plugin/plugin.json"
+    hooks = root / "plugins/codex/hooks/hooks.json"
+    current, declared = manifest.read_bytes(), hooks.read_bytes()
+    manifest.write_text(json.dumps({**json.loads(current), "version": "0.2.0"}), encoding="utf8")
+    hooks.unlink()
+    catalog.run("marketplace", "add", str(catalog.root))
+    catalog.run("add", PLUGIN, read=True)
+    assert catalog.installed()["version"] == "0.2.0"
+    manifest.write_bytes(current)
+    earlier = json.loads(declared)
+    earlier["hooks"]["Stop"][0]["hooks"][0]["timeout"] = 3
+    hooks.write_text(json.dumps(earlier), encoding="utf8")
+    catalog.upgrade()
+    hooks.write_bytes(declared)
+    catalog.upgrade()
+    assert catalog.installed()["version"] == PLUGIN_VERSION
+    cache = home / "plugins/cache/committee-local/agent-committee" / PLUGIN_VERSION
+    assert (cache / "hooks/hooks.json").read_bytes() == declared
+    assert settings.read_bytes() == before
+    catalog.remove()
     assert not catalog.exists()
     setup.install(*registration, lab=False, portable=False, plugins=True)
     try:

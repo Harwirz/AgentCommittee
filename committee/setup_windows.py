@@ -273,8 +273,15 @@ def run(data):
     print("2. 仅配置 lab 项目进行验证")
     print("3. 撤销上次登记，保留团队数据")
     print("4. 只登记通知程序，插件由你自行安装")
-    option = input("选择 1、2、3 或 4，其他输入不修改 > ").strip()
-    if option not in {"1", "2", "3", "4"}:
+    print("5. 只升级已安装的 Codex 本地插件，保留连线")
+    option = input("选择 1 至 5，其他输入不修改 > ").strip()
+    if option not in {"1", "2", "3", "4", "5"}:
+        return
+    if option == "5":
+        print("通过 Codex 官方管理器原地更新 Agent Committee。不改 Antigravity 或审批设置。")
+        if input("确认执行请输 Y > ").strip().lower() == "y":
+            Catalog(root).upgrade()
+            print("Codex 插件已更新。使用当前轮收件前，请在 Codex 审查本插件的 Hooks。")
         return
     if option == "3":
         restore(root, data, config)

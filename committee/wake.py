@@ -26,64 +26,74 @@ def reserve(team, adapter, *, eligible=None):
     with team.store.transaction() as db:
         now = team.clock()
         team._expire(db, now)
-        rows = db.execute(
-            """SELECT n.*,m.epoch,d.message_id,d.position
-            FROM native_links n JOIN members m ON m.id=n.agent_id
-                AND m.generation=n.generation AND m.binding_id=n.binding_id
-            JOIN delivery d ON d.recipient=n.agent_id JOIN messages s ON s.id=d.message_id
-            LEFT JOIN tasks t ON t.id=s.task_id
-            WHERE m.adapter=? AND n.auto=1 AND m.control='team' AND m.busy=0
-                AND (SELECT paused FROM project)=0 AND d.state='queued' AND d.position>n.after_position
-                AND (n.last_wake IS NULL OR n.last_wake<=?)
-                AND (s.expires IS NULL OR s.expires>?)
-                AND (s.task_id IS NULL OR (t.version=s.version AND
-                    (t.state NOT IN ('cancelled','completed') OR s.kind IN ('cancel','close'))))
-                AND NOT EXISTS (SELECT 1 FROM delivery other WHERE other.recipient=n.agent_id
-                    AND other.state IN ('claimed','delivering','uncertain'))
-                AND NOT EXISTS (SELECT 1 FROM native_wakes w WHERE w.message_id=d.message_id
-                    AND w.recipient=d.recipient AND w.position=d.position)
-            ORDER BY d.position,n.agent_id""",
-            (adapter, now - team.settings.wake_gap, now),
-        ).fetchall()
-        for row in rows:
-            # A probe must still cover this binding and message at reservation time.
-            if eligible is not None and not eligible(row):
+        return reserve_in(db, team, adapter, now, eligible=eligible)
+
+
+def reserve_in(db, team, adapter, now, *, eligible=None, inline_binding=None):
+    """The external queue and a verified in-turn hook compete for the same position."""
+    rows = db.execute(
+        """SELECT n.*,m.epoch,d.message_id,d.position
+        FROM native_links n JOIN members m ON m.id=n.agent_id
+            AND m.generation=n.generation AND m.binding_id=n.binding_id
+        JOIN delivery d ON d.recipient=n.agent_id JOIN messages s ON s.id=d.message_id
+        LEFT JOIN tasks t ON t.id=s.task_id
+        WHERE m.adapter=? AND n.auto=1 AND m.control='team' AND m.busy=0
+            AND (SELECT paused FROM project)=0 AND d.state='queued' AND d.position>n.after_position
+            AND (n.last_wake IS NULL OR n.last_wake<=?)
+            AND (s.expires IS NULL OR s.expires>?)
+            AND (s.task_id IS NULL OR (t.version=s.version AND
+                (t.state NOT IN ('cancelled','completed') OR s.kind IN ('cancel','close'))))
+            AND NOT EXISTS (SELECT 1 FROM delivery other WHERE other.recipient=n.agent_id
+                AND other.state IN ('claimed','delivering','uncertain'))
+            AND NOT EXISTS (SELECT 1 FROM native_wakes w WHERE w.message_id=d.message_id
+                AND w.recipient=d.recipient AND w.position=d.position)
+        ORDER BY d.position,n.agent_id""",
+        (adapter, now - team.settings.wake_gap, now),
+    ).fetchall()
+    for row in rows:
+        if adapter == "codex":
+            active = native.turn_active(row, row["epoch"], now)
+            if inline_binding is None and active:
                 continue
-            name = row["agent_id"]
-            count = db.execute(
-                "SELECT count(*) FROM native_wakes WHERE recipient=? AND notified>?", (name, now - 600)
-            ).fetchone()[0]
-            if count >= team.settings.wake_limit:
-                db.execute("UPDATE native_links SET auto=0,status='limit' WHERE agent_id=?", (name,))
-                team.store.changed(db)
+            if inline_binding is not None and (not active or row["binding_id"] != inline_binding):
                 continue
-            try:
-                notice = Notice(
-                    native.open_target(team, row, adapter),
-                    row["message_id"],
-                    name,
-                    row["position"],
-                    row["binding_id"],
-                    row["epoch"],
-                )
-            except Rejected:
-                db.execute("UPDATE native_links SET auto=0,status='address' WHERE agent_id=?", (name,))
-                team.store.changed(db)
-                continue
-            db.execute(
-                """UPDATE delivery SET state='delivering',notified_at=?,generation=?,epoch=?
-                    WHERE message_id=? AND recipient=? AND position=? AND state='queued'""",
-                (now, row["generation"], row["epoch"], notice.message_id, name, notice.position),
-            )
-            db.execute(
-                "INSERT INTO native_wakes VALUES(?,?,?,?,'dispatching')",
-                (notice.message_id, name, notice.position, now),
-            )
-            db.execute(
-                "UPDATE native_links SET last_wake=?,status='dispatching' WHERE agent_id=?", (now, name)
-            )
+        # A probe must still cover this binding and message at reservation time.
+        if eligible is not None and not eligible(row):
+            continue
+        name = row["agent_id"]
+        count = db.execute(
+            "SELECT count(*) FROM native_wakes WHERE recipient=? AND notified>?", (name, now - 600)
+        ).fetchone()[0]
+        if count >= team.settings.wake_limit:
+            db.execute("UPDATE native_links SET auto=0,status='limit' WHERE agent_id=?", (name,))
             team.store.changed(db)
-            return notice
+            continue
+        try:
+            notice = Notice(
+                native.open_target(team, row, adapter),
+                row["message_id"],
+                name,
+                row["position"],
+                row["binding_id"],
+                row["epoch"],
+            )
+        except Rejected:
+            db.execute("UPDATE native_links SET auto=0,status='address' WHERE agent_id=?", (name,))
+            team.store.changed(db)
+            continue
+        db.execute(
+            """UPDATE delivery SET state='delivering',notified_at=?,generation=?,epoch=?
+                WHERE message_id=? AND recipient=? AND position=? AND state='queued'""",
+            (now, row["generation"], row["epoch"], notice.message_id, name, notice.position),
+        )
+        status = "in_turn" if inline_binding else "dispatching"
+        db.execute(
+            "INSERT INTO native_wakes VALUES(?,?,?,?,?)",
+            (notice.message_id, name, notice.position, now, status),
+        )
+        db.execute("UPDATE native_links SET last_wake=?,status=? WHERE agent_id=?", (now, status, name))
+        team.store.changed(db)
+        return notice
     return None
 
 

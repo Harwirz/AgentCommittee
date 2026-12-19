@@ -1,0 +1,93 @@
+{
+  "hooks": {
+    "UserPromptSubmit": [
+      {
+        "hooks": [
+          {
+            "type": "mcp_tool",
+            "server": "agentcommittee",
+            "tool": "codex_checkpoint",
+            "timeout": 1,
+            "input": {
+              "stage": "UserPromptSubmit",
+              "session": "${session_id}",
+              "turn": "${turn_id}"
+            }
+          }
+        ]
+      }
+    ],
+    "PreToolUse": [
+      {
+        "hooks": [
+          {
+            "type": "mcp_tool",
+            "server": "agentcommittee",
+            "tool": "codex_checkpoint",
+            "timeout": 1,
+            "input": {
+              "stage": "PreToolUse",
+              "session": "${session_id}",
+              "turn": "${turn_id}",
+              "tool": "${tool_name}",
+              "duration_ms": "${tool_input.duration_ms}"
+            }
+          }
+        ],
+        "matcher": "^clock(?:__|\\.)?sleep$"
+      }
+    ],
+    "PostToolUse": [
+      {
+        "hooks": [
+          {
+            "type": "mcp_tool",
+            "server": "agentcommittee",
+            "tool": "codex_checkpoint",
+            "timeout": 1,
+            "input": {
+              "stage": "PostToolUse",
+              "session": "${session_id}",
+              "turn": "${turn_id}"
+            }
+          }
+        ],
+        "matcher": ".*"
+      }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "mcp_tool",
+            "server": "agentcommittee",
+            "tool": "codex_checkpoint",
+            "timeout": 1,
+            "input": {
+              "stage": "Stop",
+              "session": "${session_id}",
+              "turn": "${turn_id}"
+            }
+          }
+        ]
+      }
+    ],
+    "Interrupt": [
+      {
+        "hooks": [
+          {
+            "type": "mcp_tool",
+            "server": "agentcommittee",
+            "tool": "codex_checkpoint",
+            "timeout": 1,
+            "input": {
+              "stage": "Interrupt",
+              "session": "${session_id}",
+              "turn": "${turn_id}"
+            }
+          }
+        ]
+      }
+    ]
+  }
+}

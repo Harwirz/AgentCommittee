@@ -132,6 +132,14 @@ class WakeSetting(LinkTarget):
     auto: bool
 
 
+TurnMode = Literal["queue", "work", "quick"]
+
+
+class TurnSetting(LinkTarget):
+    expected_mode: TurnMode
+    mode: TurnMode
+
+
 class Entry(Hold):
     binding_id: Key
     generation: Number
@@ -184,6 +192,7 @@ ADMIN = {
     "link_native": LinkNative,
     "unlink_native": LinkTarget,
     "set_wake": WakeSetting,
+    "set_turn_mode": TurnSetting,
     "issue_pair": AgentCommand,
     "issue_entry": Entry,
     "probe": AgentCommand,

@@ -1,5 +1,6 @@
 """Streamable HTTP via the official SDK. No management tools and no session inference."""
 
+import time
 from functools import partial
 
 import anyio
@@ -8,7 +9,7 @@ from mcp.server.lowlevel import Server
 from mcp.server.streamable_http_manager import StreamableHTTPSessionManager
 from mcp.server.transport_security import TransportSecuritySettings
 
-from . import __version__, codex_route, desktop, monitor, native
+from . import __version__, codex_route, codex_turn, desktop, monitor, native
 from .core import TOOLS, Team
 from .errors import Rejected
 from .protocol import COMMANDS, MemberPort
@@ -52,14 +53,41 @@ def transport(team: Team, *, on_delivery=None):
         )
     )
     catalog.append(monitor.register(server, team.settings))
+    catalog.append(
+        types.Tool(
+            name="codex_checkpoint",
+            description=codex_turn.Checkpoint.__doc__,
+            inputSchema=codex_turn.Checkpoint.model_json_schema(),
+        )
+    )
 
     @server.list_tools()
     async def tools():
         return catalog
 
+    async def identify():
+        ctx = server.request_context
+        return await anyio.to_thread.run_sync(
+            desktop.identify,
+            ctx.request.client if ctx.request else None,
+            team.settings.port,
+            ctx.meta.model_dump() if ctx.meta else {},
+        )
+
     @server.call_tool(validate_input=False)
     async def call(name, arguments):
         try:
+            if name == "codex_checkpoint":
+                # Plugin hooks run in unrelated chats too. Fail closed without
+                # disturbing their tools or leaking any registration details.
+                try:
+                    deadline = time.monotonic() + codex_turn.HANDOFF_BUDGET
+                    event = codex_turn.Checkpoint.model_validate(arguments)
+                    caller = await identify()
+                    output = await anyio.to_thread.run_sync(team.checkpoint, caller, event, deadline)
+                except (Rejected, ValueError):
+                    output = {}
+                return [types.TextContent(type="text", text=encode(output))]
             if name == "open_monitor":
                 if arguments:
                     raise Rejected("invalid", "监视页不接受目标地址或其他参数", 422)
@@ -76,14 +104,7 @@ def transport(team: Team, *, on_delivery=None):
             if name in {"connect", "disconnect", "check_wake"} or (
                 name in TOOLS and name != "pair" and arguments.get("ticket") in (None, native.NATIVE)
             ):
-                ctx = server.request_context
-                meta = ctx.meta.model_dump() if ctx.meta else {}
-                identity = await anyio.to_thread.run_sync(
-                    desktop.identify,
-                    ctx.request.client if ctx.request else None,
-                    team.settings.port,
-                    meta,
-                )
+                identity = await identify()
             if name == "check_wake":
                 if arguments or identity.source != "codex":
                     raise Rejected("invalid", "只能在 Codex 桌面端原聊天中无参数检查", 422)

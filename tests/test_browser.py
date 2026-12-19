@@ -113,6 +113,53 @@ def test_codex_binding_and_live_reachability_are_separate(browser, tmp_path):
         page.close()
 
 
+def test_codex_turn_opt_in_and_live_receipt(browser, tmp_path):
+    from committee import codex_turn
+    from tests.test_codex_turn import event
+    from tests.test_native import call, link
+
+    with serve(tmp_path / "turn.db") as (team, leader):
+        who, peer = link(team, "codex"), link(team, "antigravity")
+        page, errors = login(browser, team, leader)
+        select = page.locator("#members [data-act=turnMode]")
+        assert select.count() == 1 and select.get_attribute("data-id") == "codex"
+        assert "仅排队" in select.inner_text()
+        dialog = page.locator("#dialog")
+
+        def choose(mode):
+            select.click()
+            assert "模型用量" in dialog.inner_text()
+            dialog.locator("[name=mode]").select_option(mode)
+            dialog.get_by_role("button", name="保存方式").click()
+            dialog.wait_for(state="hidden")
+
+        choose("quick")
+        select.filter(has_text="等待插件接入").wait_for()
+        codex_turn.handle(team, who, event(who, "UserPromptSubmit"))
+        select.filter(has_text="本轮已接入").wait_for()
+        assert "快速收件" in select.inner_text()
+        mid = call(team, peer, "send_message", to="codex", body="isolated")["message_id"]
+        page.locator("#members").get_by_text("等待工具完成后通知当前轮").wait_for()
+        assert not page.locator("#manual").is_visible()
+        codex_turn.handle(team, who, event(who))
+        page.locator("#feed").get_by_text("已通知当前轮").wait_for()
+        page.locator("#feed [data-act=delivery]").click()
+        assert "等待原聊天领取和确认" in dialog.inner_text()
+        call(team, who, "read_inbox", only=mid)
+        call(team, who, "ack_message", message_id=mid)
+        dialog.get_by_text("已确认", exact=False).first.wait_for()
+        assert "等待原聊天领取和确认" not in dialog.inner_text()
+        page.keyboard.press("Escape")
+        codex_turn.handle(team, who, event(who, "Stop"))
+        select.filter(has_text="待下一轮").wait_for()
+        choose("work")
+        select.filter(has_text="本轮收件").wait_for()
+        choose("queue")
+        select.filter(has_text="仅排队").wait_for()
+        assert who.target not in page.content() and not errors
+        page.close()
+
+
 def screenshot(page, name):
     if os.environ.get("COMMITTEE_SCREENSHOTS") == "1":
         root = Path("artifacts")
