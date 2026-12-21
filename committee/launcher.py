@@ -179,13 +179,17 @@ def copy(text):
         raise RuntimeError("剪贴板正忙，请重试") from exc
 
 
+@contextmanager
 def admin_client(settings):
-    return httpx.Client(
-        base_url=settings.origin,
-        trust_env=False,
-        timeout=5,
-        headers={"Authorization": "Bearer " + key(data_dir(settings)), "X-Committee": "1"},
-    )
+    from .console.panel import identify
+
+    directory = data_dir(settings)
+    secret = key(directory)
+    with httpx.Client(base_url=settings.origin, trust_env=False, timeout=5) as client:
+        if managed(directory):
+            identify(client, secret)
+        client.headers.update({"Authorization": "Bearer " + secret, "X-Committee": "1"})
+        yield client
 
 
 def stop_service(settings):
@@ -196,6 +200,9 @@ def stop_service(settings):
         service = state["service_id"]
         print(f"{settings.project_id} · {settings.origin} · {service}")
         inflight = sum(d["state"] in ("claimed", "delivering") for d in state["deliveries"])
+        if managed(data_dir(settings)):
+            info = client.get("/api/settings?compact=true").raise_for_status().json()
+            inflight = info["inflight"]
         if inflight:
             print(f"在途或已领取未确认 {inflight} 条，重启后需要核实。")
         print("仅停止本机调度服务。保留绑定、队列与接管，不中止原生聊天和外部作业。")

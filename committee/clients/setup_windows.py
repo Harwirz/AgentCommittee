@@ -337,7 +337,7 @@ def run(data):
         print("通过 Codex 官方管理器原地更新 Agent Committee。不改 Antigravity 或审批设置。")
         if input("确认执行请输 Y > ").strip().lower() == "y":
             Catalog(root).upgrade()
-            print("Codex 插件已更新。使用当前轮收件前，请在 Codex 审查本插件的 Hooks。")
+            print("Codex 插件已更新。重新载入插件后在原聊天核对工具。")
         return
     if option == "3":
         restore(root, data, config)
@@ -349,7 +349,7 @@ def run(data):
         print("将 committee 放入 Antigravity 的本地插件目录，并在全局设置启用 committee/notify。")
     elif option == "2":
         print("仅为 lab 配置项目工具与收件提示，并在 Antigravity 全局设置启用 agentcommittee-local。")
-    print("通知组件随 Antigravity 启动时可启动本机团队服务。可通过 Stop.cmd 停止。")
+    print("通知组件随 Antigravity 启动时可启动本机团队服务。可在控制台设置中停止服务。")
     if input("确认执行请输 Y > ").strip().lower() != "y":
         return
     install(root, data, config, lab=option == "2", portable=portable, plugins=option == "1")
@@ -358,4 +358,4 @@ def run(data):
     else:
         print("已登记。请在两端重新加载插件或重新打开应用，再用 committee 发起连线。")
         print("首次在组长页确认原聊天后，后续收发无需手工传递凭证。")
-    print("请保持此目录位置不变。若需撤销，重新运行 Connect.cmd，选择 3。")
+    print("请保持此目录位置不变。可在控制台的「设置 → 插件」撤销登记。")

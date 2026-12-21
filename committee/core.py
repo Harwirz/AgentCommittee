@@ -59,7 +59,7 @@ class Team:
         )
         return rid, fields
 
-    def admin(self, action, params, *, operator=OWNER):
+    def admin(self, action, params, *, operator=OWNER, initialize_rules=False):
         rid, data = self._validate(ADMIN, action, params)
         with self.store.transaction() as db:
             now = self.clock()
@@ -70,6 +70,10 @@ class Team:
                 task=data.get("task_id"),
                 now=now,
             )
+            # Compatibility clients can start a line by sending its first message.
+            # Version the insert in the same transaction, after chair authorization.
+            if initialize_rules:
+                rules.initialize(db, now)
             self._expire(db, now)
             # The same client request ID may be used again on a new line.
             # A retired pair's manual proofs must never become valid again.

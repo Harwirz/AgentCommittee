@@ -12,7 +12,7 @@ from committee.config import Settings
 from committee.core import Team
 from committee.errors import Rejected
 from committee.lines import Lines
-from committee.storage.layout import GUARD, Layout, checked
+from committee.storage.layout import GUARD, RULES, Layout, checked
 from committee.storage.upgrade import Upgrade, verify_backup
 from tests.test_lines import act, call, edit, endpoint, invite, pair
 
@@ -132,6 +132,36 @@ def test_durable_live_history_edits_and_confirmed_deletion(tmp_path, monkeypatch
     assert extra.read_text() == "mine" and external.exists()
     assert not (folder / "records.sqlite3").exists()
     assert [i["id"] for i in Lines(up.open()).state()["lines"]] == [y]
+
+
+def test_refuse_redirect_before_removing_history(tmp_path, monkeypatch):
+    up, _ = account(tmp_path, monkeypatch)
+    lines = Lines(up.open())
+    lid, _, _ = pair(lines, "保留的连线")
+    edit(lines, "end_line", lid)
+    folder = up.layout.line_dir(lid)
+    original = folder / RULES
+    outside = tmp_path / "user.md"
+    outside.write_text("mine")
+    original.unlink()
+    original.hardlink_to(outside)
+    with pytest.raises(Rejected, match="文件链接"):
+        edit(lines, "delete_line", lid)
+    assert Lines(up.open()).state(lid)["line"]["ended"]
+    assert (folder / "records.sqlite3").exists()
+    assert outside.read_text() == "mine"
+    original.unlink()
+    edit(lines, "delete_line", lid)
+    assert not folder.exists() and outside.read_text() == "mine"
+
+
+def test_first_message_via_legacy_entry_is_versioned(tmp_path, monkeypatch):
+    up, _ = account(tmp_path, monkeypatch)
+    lines = Lines(up.open())
+    act(lines, "send", to="all", body="旧入口发起的讨论")
+    state = lines.state()
+    assert state["messages"][0]["rules_version"] == state["rules"]["version"] == 1
+    assert lines.document(state["line"]["id"])["current"]["after_seq"] == 0
 
 
 def test_reset_reuses_project_and_preserves_secret(tmp_path, monkeypatch):

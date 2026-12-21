@@ -81,6 +81,8 @@ def check(archive, scratch):
             }
         z.extractall(scratch)
     folder = scratch / NAME
+    assert [item.name for item in folder.glob("*.cmd")] == ["AgentCommittee.cmd"]
+    assert (folder / "tools/Stop.cmd").is_file()
     app = folder / "runtime/AgentCommittee.exe"
     user, env, cli = temporary_profile(scratch)
     local = user / "Local" / "AgentCommittee"
@@ -99,22 +101,22 @@ def check(archive, scratch):
     assert "launcher-ready" in run(app, "--launcher-check")
     assert "登记" in run(app, "setup", text="0\n")
     if cli:
-        assert "已登记" in run(cmd, "/d", "/c", "Connect.cmd", text="1\nY\n")
+        assert "已登记" in run(cmd, "/d", "/c", r"tools\Connect.cmd", text="1\nY\n")
         plugin = user / ".gemini/config/plugins/committee"
         assert (plugin / "plugin.json").exists()
         cache = user / ".codex/plugins/cache/committee-local/agent-committee" / PLUGIN_VERSION
         assert (cache / ".mcp.json").exists()
         try:
-            assert "插件已更新" in run(cmd, "/d", "/c", "Connect.cmd", text="5\nY\n")
+            assert "插件已更新" in run(cmd, "/d", "/c", r"tools\Connect.cmd", text="5\nY\n")
             assert not (cache / "hooks/hooks.json").exists()
             user_config = user / ".codex/config.toml"
             lab_config = folder / "lab/.codex/config.toml"
             before = user_config.read_bytes(), lab_config.read_bytes()
             assert b"agent_message_board" not in before[1]
-            assert "已更新" in run(cmd, "/d", "/c", "Connect.cmd", text="6\n\nY\n")
+            assert "已更新" in run(cmd, "/d", "/c", r"tools\Connect.cmd", text="6\n\nY\n")
             assert b"acb_" in user_config.read_bytes() and b"acb_" not in lab_config.read_bytes()
             assert b"agent_message_board = true" in lab_config.read_bytes()
-            assert "已更新" in run(cmd, "/d", "/c", "Connect.cmd", text="7\n\nY\n")
+            assert "已更新" in run(cmd, "/d", "/c", r"tools\Connect.cmd", text="7\n\nY\n")
             assert before == (user_config.read_bytes(), lab_config.read_bytes())
             event_id = str(uuid4())
             incoming = json.dumps(
@@ -138,7 +140,7 @@ def check(archive, scratch):
             assert "M-abcdef123456" in str(hint()) and not marker.exists()
             assert not hint()
         finally:
-            assert "已撤销" in run(cmd, "/d", "/c", "Connect.cmd", text="3\n")
+            assert "已撤销" in run(cmd, "/d", "/c", r"tools\Connect.cmd", text="3\n")
         assert not plugin.exists() and not (data / "client.cmd").exists()
         print("Verified two isolated registrations, hook and removal")
     else:
@@ -175,6 +177,8 @@ def check(archive, scratch):
                     raise TimeoutError("Isolated service unavailable")
                 assert "findLine" in client.get("/").text
                 assert client.get("/assets/lines.js").is_success
+                for asset in ("onboarding.js", "rules.js", "settings.js"):
+                    assert client.get("/assets/" + asset).is_success
                 assert client.get("/assets/timeline.js").status_code == 404
                 assert client.get("/api/state").status_code == 401
                 payload = {
@@ -202,6 +206,10 @@ def check(archive, scratch):
                 )
                 names = {tool["name"] for tool in listing["result"]["tools"]}
                 assert "check_wake" in names and not {"codex_checkpoint", "set_turn_mode"} & names
+                assert (
+                    "get_rules" in names
+                    and not {"publish_rules", "save_rules", "restore_rules"} & names
+                )
                 client.headers.update(
                     {
                         "Authorization": "Bearer " + launcher.key(data),
@@ -223,6 +231,25 @@ def check(archive, scratch):
                     post("send", to="all", body="打包后验证")
                 state = client.get("/api/state?line_id=auto").raise_for_status().json()
                 assert len(state["messages"]) == 1 and len(state["deliveries"]) == 2
+                path = "/api/lines/" + state["line"]["id"] + "/rules"
+                doc = client.get(path).raise_for_status().json()
+                assert doc["current"]["version"] == (2 if iteration else 1)
+                assert state["messages"][0]["rules_version"] == 1
+                if not iteration:
+                    assert (
+                        post(
+                            "publish_rules",
+                            line_id=state["line"]["id"],
+                            version=state["line"]["version"],
+                            base_version=1,
+                            draft_hash=doc["draft_hash"],
+                            markdown="# 打包后发布的准则",
+                        )["published"]
+                        == 2
+                    )
+                else:
+                    assert doc["current"]["markdown"] == "# 打包后发布的准则"
+                    assert doc["read_only"] == bool(cli)
                 mid = state["messages"][0]["id"]
                 closed = bool(iteration and cli)
                 events = state["timeline"]
@@ -244,6 +271,7 @@ def check(archive, scratch):
                     address = "/api/lines/" + state["line"]["id"] + "/export"
                     log = client.get(address).raise_for_status().json()
                     assert log["messages"] == state["messages"]
+                    assert [item["version"] for item in log["rules_history"]] == [1, 2]
                     assert "link_requests" not in log
                 if cli and not iteration:
                     # No mail is sent after binding. Test only an empty, temporary local profile.
@@ -283,7 +311,7 @@ def check(archive, scratch):
             if server.poll() is None:
                 server.terminate()
                 server.wait(timeout=15)
-    print("Verified packaged service, MCP open_monitor, persistence and clean stops")
+    print("Verified packaged service, MCP open_monitor, rule versions, export and clean stops")
 
 
 if __name__ == "__main__":

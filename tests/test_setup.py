@@ -107,6 +107,7 @@ def test_plugin_hook_invocation_in_chinese_directory(registration):
 def test_real_plugin_manager_in_isolated_profile(registration, tmp_path, monkeypatch):
     from committee.clients import board_setup, desktop
     from committee.clients.plugin_catalog import PLUGIN, PLUGIN_VERSION, Catalog
+    from committee.console.management import plugin_status
 
     root, data, config = registration
     cli = desktop.codex_program()
@@ -164,9 +165,12 @@ def test_real_plugin_manager_in_isolated_profile(registration, tmp_path, monkeyp
                 root / "plugins/antigravity" / name
             ).read_bytes()
         assert (data / "client.cmd").exists()
+        assert plugin_status(root, config, data)["verified"]
         new = root / "plugins/antigravity/skills/committee/SKILL.md"
         new.write_bytes(new.read_bytes() + b"\nUpgrade test\n")
+        assert not plugin_status(root, config, data)["verified"]
         setup.upgrade(*registration, portable=False)
+        assert plugin_status(root, config, data)["verified"]
         assert (config / "plugins/committee/skills/committee/SKILL.md").read_bytes() == new.read_bytes()
     finally:
         setup.restore(*registration)

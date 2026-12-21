@@ -3,8 +3,10 @@
 import os
 import sqlite3
 import sys
+import threading
 import time
 import webbrowser
+from concurrent.futures import Future
 from contextlib import closing
 from pathlib import Path
 
@@ -169,18 +171,22 @@ def window(root, settings, *, opener=webbrowser.open):
         control.pack(side="left", padx=(0, 7))
         return control
 
-    def open_console():
-        title.set("正在核实本机服务…")
-        status.set("")
-        copy_button.configure(state="disabled")
-        root.update_idletasks()
+    def present(result):
+        # The UI thread owns all Tk calls, including error reporting.
+        primary.configure(state="normal")
+        offline.configure(state="normal")
         try:
-            info = launch(settings)
+            info = result.result()
         except Rejected as exc:
             title.set("暂时无法打开控制台")
             detail.set(str(exc))
             primary.configure(text="重试")
             return
+        except Exception:
+            title.set("启动未完成")
+            detail.set("请检查数据目录权限和服务状态。")
+            primary.configure(text="重试")
+            raise
         url = origin(info["port"])
         title.set("控制台已就绪")
         detail.set(url + "     ·     服务 v" + info["version"] + "   " + info["instance"])
@@ -188,8 +194,35 @@ def window(root, settings, *, opener=webbrowser.open):
         copy_button.configure(state="normal")
         if not opener(url + "/"):
             status.set("请在浏览器手动打开上面的本机地址。")
+        elif info["version"] != __version__:
+            status.set("当前服务与启动器版本不同。请在设置中停止旧服务，再打开控制台。")
         else:
             status.set("首次使用请复制密钥，在控制台登录并勾选保持登录。")
+
+    def open_console():
+        if primary.instate(["disabled"]):
+            return
+        title.set("正在核实本机服务…")
+        detail.set("首次升级会检查和备份现有数据，请稍候。")
+        status.set("")
+        for control in (copy_button, primary, offline):
+            control.configure(state="disabled")
+        result = Future()
+
+        def prepare():
+            try:
+                result.set_result(launch(settings))
+            except Exception as exc:
+                result.set_exception(exc)
+
+        def poll():
+            if not result.done():
+                root.after(60, poll)
+                return
+            guard(lambda: present(result))()
+
+        threading.Thread(target=prepare, daemon=True).start()
+        root.after(25, poll)
 
     def copy():
         info = locate(settings)
@@ -247,7 +280,8 @@ def window(root, settings, *, opener=webbrowser.open):
     maintenance_menu = tk.Menu(root, tearoff=False)
     maintenance_menu.add_command(label="重置组长密钥…", command=guard(lambda: maintenance(True)))
     maintenance_menu.add_command(label="回退到升级前…", command=guard(lambda: maintenance(False)))
-    ttk.Menubutton(tools, text="离线维护", menu=maintenance_menu).pack(side="left")
+    offline = ttk.Menubutton(tools, text="离线维护", menu=maintenance_menu)
+    offline.pack(side="left")
     return guard(open_console)
 
 

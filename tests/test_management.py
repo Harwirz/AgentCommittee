@@ -2,6 +2,8 @@
 
 import socket
 import sys
+import threading
+import time
 from types import SimpleNamespace
 
 import httpx
@@ -97,6 +99,12 @@ def test_wrong_server_never_gets_credentials(tmp_path, monkeypatch):
         panel.identify(c, secret)
     with panel.bound(settings.port), pytest.raises(Rejected):
         welcome.launch(settings, start=lambda *a: pytest.fail())
+    intercepted = httpx.Client(base_url=settings.origin, transport=httpx.MockTransport(fake))
+    monkeypatch.setattr(launcher, "managed", lambda _: SimpleNamespace(key=lambda _: secret))
+    monkeypatch.setattr(httpx, "Client", lambda **_: intercepted)
+    with pytest.raises(Rejected), launcher.admin_client(settings):
+        pytest.fail("unexpected server accepted")
+    assert intercepted.is_closed
 
 
 @pytest.mark.skipif(sys.platform != "win32", reason="local Windows folders")
@@ -129,17 +137,34 @@ def test_launcher_tk_and_shortcut(tmp_path, monkeypatch):
     import tkinter as tk
 
     monkeypatch.setenv("LOCALAPPDATA", str(tmp_path))
-    monkeypatch.setattr(
-        welcome, "launch", lambda _: dict(port=9831, version="synthetic", instance="test")
-    )
+    ready, started = threading.Event(), threading.Event()
+    calls = []
+
+    def slow_launch(_):
+        calls.append(threading.get_ident())
+        started.set()
+        assert ready.wait(4)
+        return dict(port=9831, version="synthetic", instance="test")
+
+    monkeypatch.setattr(welcome, "launch", slow_launch)
     root = tk.Tk()
     root.withdraw()
     opened = []
     try:
-        welcome.window(root, Settings(), opener=opened.append)()
-        root.update_idletasks()
+        launch = welcome.window(root, Settings(), opener=opened.append)
+        launch()
+        assert started.wait(1)
+        assert calls[0] != threading.get_ident()
+        launch()
+        root.after(1, ready.set)
+        until = time.monotonic() + 3
+        while not opened and time.monotonic() < until:
+            root.update()
+            time.sleep(0.01)
+        assert len(calls) == 1
         assert opened == ["http://127.0.0.1:9831/"]
     finally:
+        ready.set()
         root.destroy()
     assert welcome.shortcut(tmp_path).is_file()
     with pytest.raises(Rejected):

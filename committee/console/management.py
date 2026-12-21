@@ -51,16 +51,29 @@ def plugin_status(root, config, data):
         "codex": None,
         "antigravity": None,
         "available": PLUGIN_VERSION,
+        "available_ag": None,
+        "verified": False,
         "note": "",
     }
     path = config / "plugins/committee/plugin.json"
     try:
+        packaged = root / "plugins/antigravity"
+        result["available_ag"] = json.loads((packaged / "plugin.json").read_bytes())["version"]
         if path.is_file():
             result["antigravity"] = json.loads(setup_windows._snapshot(path))["version"]
         catalog = Catalog(root)
         current = catalog.installed() if catalog.exists() else None
         if current:
             result["codex"] = current["version"] + ("" if current["enabled"] else "（已停用）")
+            result["verified"] = (
+                current["enabled"]
+                and current["version"] == PLUGIN_VERSION
+                and catalog.verified_cache()
+                and all(
+                    setup_windows._snapshot(path.parent / name) == (packaged / name).read_bytes()
+                    for name in setup_windows.AG_FILES
+                )
+            )
     except Rejected as exc:
         result["note"] = str(exc)
     except (KeyError, TypeError, OSError, ValueError):

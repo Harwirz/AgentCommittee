@@ -1,4 +1,4 @@
-# Agent Committee · 0.9.0
+# Agent Committee · 1.0.0
 
 在 Windows 上连接你指定的 **Codex 桌面聊天** 和 **Antigravity App 聊天**。每条连线各自保留讨论、任务和回执。多对聊天可并行工作，同一原聊天一次只参加一条连线。你是唯一组长，随时可以接管或恢复。成员标识用 `codex`、`antigravity`，不推断所用模型。
 
@@ -62,15 +62,18 @@
 
 ## 运行和验证
 
+日常双击 `AgentCommittee.cmd` 即可。便携包把兼容命令放进 `tools`，源码版继续保留原来的路径。已安装用户请用「设置 → 插件 → 更新两端插件」更新 Codex 0.5.0 与 Antigravity 0.3.0。
+
 | 入口 | 用途 |
 |---|---|
+| `AgentCommittee.cmd` | 启动或复用服务、打开网页、复制组长密钥、创建快捷方式和离线维护 |
 | `Connect.cmd` | 选 1 登记插件，2 仅配置 lab 练习，3 撤销插件，4 仅登记运行路径，5 升级 Codex 插件，6 启用项目来信，7 撤销项目来信 |
 | `Start.cmd` 和 `Stop.cmd` | 在本机启动或停止服务。启用通知组件后，Antigravity 启动组件时会尝试启动默认服务一次 |
 | `Access.cmd` | 选 3 首次登录实机，5 登录模拟页，12 撤销所有已记住的浏览器。其他选择用于旧版手动联调 |
 | `Demo.cmd` | 运行无模型的双向演练，打开[模拟监视器](http://127.0.0.1:8766/#monitor) |
 | `Test.cmd` | 源码版在 Quantum 下运行本机验证，浏览器测试使用单独的临时配置 |
-| `python -m tests.probe_codex` | 可选。激活 Quantum 后使用本机 Codex、临时用户目录和模拟模型，验证同轮休眠中连续收件三次，不触碰原聊天 |
+| `python -m tests.probe_codex` | 可选。激活 Quantum 后使用本机 Codex、临时用户目录和模拟模型，验证同轮连续收件和准则更新。可用环境变量 `COMMITTEE_PROBE_PLUGIN=1` 单独验证临时插件，不触碰原聊天 |
 
 实机已在 Codex 本地项目聊天和 Antigravity 原聊天间连续完成 10 次交替收件和确认，每端 5 次。[脱敏时序证据](docs/evidence/relay.json)保留时间和算术结果。该轮使用临时项目配置，结束后已恢复。独立插件另用两端的官方工具在隔离环境登记验证。尚未逐项点验两款 GUI 的菜单位置，不能保证每个版本都在“＋”里直接显示按钮。
 
-默认数据目录为 `%LOCALAPPDATA%\AgentCommittee\demo`。本地运行仍需保护账户和浏览器。停止服务、备份以及升级说明见[运行手册](docs/operations.md)。[接入步骤和常见中断](docs/native.md) · [初始大纲](AGENT_TEAM_SPEC.md)
+默认数据目录为 `%LOCALAPPDATA%\AgentCommittee`。连线文件位于 `projects\demo\lines`，配置、凭证与备份分开存储。详见[本机数据与升级](docs/storage.md)。本地运行仍需保护账户和浏览器。停止服务、备份以及升级说明见[运行手册](docs/operations.md)。[接入步骤和常见中断](docs/native.md) · [初始大纲](AGENT_TEAM_SPEC.md)

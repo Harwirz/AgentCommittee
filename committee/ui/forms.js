@@ -168,13 +168,13 @@ export function memberAction(s,m,action,send) {
       ${select('自动通知', 'mode',choices.map(([value,name])=>opt(value,name,current)).join(''))}
       <p><b>直达优先</b> 把编号推给当前轮。来信可唤醒原生休眠，工作中会在下次模型处理时看到，不打断正在执行的工具。没有活动连接时回到原队列。</p>
       <p><b>仅排队</b> 等当前轮结束再处理。切换不会重发已通知的消息。</p>
-      <p class="note">${m.native.turn_connected?'原聊天本轮已接入。':'当前没有活动连接。首次使用，请在 Connect.cmd 选 6 为该项目启用原生来信，再重新加载原聊天。'}</p>`,
+      <p class="note">${m.native.turn_connected?'原聊天本轮已接入。':'本轮未接入，当前走队列。可在「设置 → Codex 直达」核对项目。已准备的项目可直接新开聊天，已有聊天保留绑定。'}</p>`,
       '保存方式',d=>d.mode===current?undefined:send('set_turn_mode',{...route,mode:d.mode,expected_mode:current}));
   }
   if(action==='linkNative') return panel('连接 '+label(id)+' 原聊天',
     `<p>加入「${esc(s.line.name)}」。只使用你选定的原聊天 ID。连线后，该聊天可读取分配给自己的团队消息并回复，组长能看到双方发送的内容。</p>
     <label>${pretty(id)} 会话 ID<input name="conversation_id" autocomplete="off" spellcheck="false" required maxlength="36" pattern="[a-fA-F0-9]{8}(-[a-fA-F0-9]{4}){3}-[a-fA-F0-9]{12}" placeholder="xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx"></label>
-    <label class="labConsent"><input type="checkbox" name="auto" checked><span>新消息到达时自动通知原聊天。${m.adapter==='antigravity'?'需要 Antigravity 通知组件。':'只排队，不打断正在进行的工作。'}</span></label>
+    <label class="labConsent"><input type="checkbox" name="auto" checked><span>新消息到达时自动通知原聊天。${m.adapter==='antigravity'?'需要 Antigravity 通知组件。':s.line.prefer_direct===false?'本线仅排队。':'优先推送给当前轮，未接入时排队。'}</span></label>
     <p class="note">${m.binding_id?'请核实这是已配对的原聊天。连线后旧票立即失效。换聊天请先解绑。':'无法取得 ID 时，在原聊天用插件发起连线，再回到本页确认。'}</p>`,
     '确认连线',d=>send('link_native',{...route,conversation_id:d.conversation_id,auto:d.auto==='on'}));
   if(action==='unlinkNative') return confirmBox('断开 '+label(id)+' 连线',

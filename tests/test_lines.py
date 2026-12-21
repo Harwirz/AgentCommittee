@@ -1,6 +1,7 @@
 """Run against temporary stores and synthetic identities only. Never send desktop notices."""
 
 import json
+import sys
 from concurrent.futures import ThreadPoolExecutor
 from uuid import uuid4
 
@@ -388,10 +389,13 @@ def test_single_use_proofs_are_scoped_to_line_even_with_same_request_id(tmp_path
     assert lines.call("pair", fields(code=new))["agent_id"] == "codex"
 
 
-def test_mcp_over_loopback_two_pairs_and_spoofed_destination(tmp_path, monkeypatch):
+@pytest.mark.parametrize("managed", [False, True])
+def test_mcp_over_loopback_two_pairs_and_spoofed_destination(tmp_path, monkeypatch, managed):
     from committee.clients import desktop
 
-    with serve(tmp_path / "four.db") as (_, client):
+    if managed and sys.platform != "win32":
+        pytest.skip("Windows account")
+    with serve(tmp_path / "four.db", managed=managed) as (_, client):
 
         def rpc(actor, name, **data):
             # Same metadata validation and HTTP transport as native calls, with
@@ -436,10 +440,18 @@ def test_mcp_over_loopback_two_pairs_and_spoofed_destination(tmp_path, monkeypat
             pairs.append((line["line_id"], a, b))
         assert len({item["name"] for item in client.get("/api/state").json()["lines"]}) == 2
         for i, (_, a, _b) in enumerate(pairs):
+            if managed:
+                assert rpc(a, "send_message", to="antigravity", body="premature")["isError"]
+                rules = rpc(a, "get_rules")["structuredContent"]["rules"]
+                assert rules["revision"] == pairs[i][0] + ".v1"
+                assert rules["markdown"]
             assert not rpc(a, "send_message", to="antigravity", body=f"per-line-{i}")["isError"]
         for i, (_, a, b) in enumerate(pairs):
             assert rpc(b, "read_inbox", line_id=pairs[1 - i][0])["isError"]
-            inbox = rpc(b, "read_inbox")["structuredContent"]["messages"]
+            result = rpc(b, "read_inbox")["structuredContent"]
+            if managed:
+                assert result["rules"]["revision"] == pairs[i][0] + ".v1"
+            inbox = result["messages"]
             assert [m["body"] for m in inbox] == [f"per-line-{i}"]
             assert not rpc(b, "ack_message", message_id=inbox[0]["id"])["isError"]
             assert not rpc(b, "reply", reply_to=inbox[0]["id"], body=f"ack-{i}")["isError"]

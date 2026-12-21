@@ -88,22 +88,28 @@ class Catalog:
             "plugin",
             "Codex 未能启用新版插件，请核对本地目录和版本。",
         )
+        require(
+            self.verified_cache(), "plugin", "无法确认 Codex 已加载本地插件的最新文件，请在应用中核对。"
+        )
+
+    def verified_cache(self):
         home = Path(os.environ.get("CODEX_HOME") or Path.home() / ".codex")
         cache = home / "plugins/cache" / NAME / "agent-committee" / PLUGIN_VERSION
         try:
-            verified = (
+            return (
                 not (cache / "hooks/hooks.json").exists()
                 and all(
                     json.loads((cache / name).read_bytes())
                     == json.loads((self.root / "codex" / name).read_bytes())
                     for name in (".mcp.json", ".codex-plugin/plugin.json")
                 )
-                and (cache / "skills/committee/SKILL.md").read_text("utf8")
-                == (self.root / "codex/skills/committee/SKILL.md").read_text("utf8")
+                and all(
+                    (cache / name).read_text("utf8") == (self.root / "codex" / name).read_text("utf8")
+                    for name in ("skills/committee/SKILL.md", "skills/committee-open/SKILL.md")
+                )
             )
         except (OSError, ValueError):
-            verified = False
-        require(verified, "plugin", "无法确认 Codex 已加载本地插件的最新文件，请在应用中核对。")
+            return False
 
     def remove(self):
         if not self.exists():

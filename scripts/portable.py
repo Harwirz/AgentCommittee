@@ -27,8 +27,8 @@ def entry(command):
         ).encode("ascii")
     return (
         "@echo off\r\nsetlocal DisableDelayedExpansion\r\nchcp 65001 >nul\r\n"
-        'cd /d "%~dp0"\r\n'
-        f'"%~dp0runtime\\AgentCommittee.exe" {command}\r\n'
+        'cd /d "%~dp0.."\r\n'
+        f'"%~dp0..\\runtime\\AgentCommittee.exe" {command}\r\n'
         'set "_EXIT=%ERRORLEVEL%"\r\n'
         "if not defined COMMITTEE_NONINTERACTIVE pause\r\n"
         "exit /b %_EXIT%\r\n"
@@ -82,7 +82,7 @@ def bundle():
         if k.startswith(("plugins/", "docs/", "lab/", "examples/"))
         or k in ("README.md", "AGENT_TEAM_SPEC.md", "requirements.lock")
     }
-    selected.update({k + ".cmd": entry(v) for k, v in COMMANDS.items()})
+    selected.update({"tools/" + k + ".cmd": entry(v) for k, v in COMMANDS.items()})
     selected["AgentCommittee.cmd"] = entry("open")
     selected.update(notices(source))
     for path in BUNDLE.rglob("*"):

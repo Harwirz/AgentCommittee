@@ -27,9 +27,9 @@ function plugins(s) {
     <small>${s.codex?'检测到桌面客户端':'未检测到桌面客户端'}</small>
     ${p.note?`<p class="warning">${esc(p.note)}</p>`:''}
     </section><section class="pref"><h3>Antigravity</h3>
-    <p>${p.antigravity?'已安装 · v'+esc(p.antigravity):'未核实安装'}</p>
+    <p>${p.antigravity?'已安装 · v'+esc(p.antigravity):'未核实安装'}${p.available_ag?' · 包内 v'+esc(p.available_ag):''}</p>
     <small>${s.antigravity?'通知组件已连接':'通知组件尚未连接'}</small></section>
-    <section class="pref"><p>插件由本机安装包管理。登记后在原聊天用 committee 申请接入。</p>
+    <section class="pref"><p>${p.verified?'两端插件文件已核对。原聊天可能需要重新载入工具。':p.registered?'两端插件与当前程序尚未核对一致。更新后可在原聊天使用本线准则。':'登记后在原聊天用 committee 申请接入。'}</p>
     <div class="prefActions">${p.registered?op('upgrade','更新两端插件','primary')+op('remove','撤销登记'):op('install','登记两端插件','primary')}
     <button type="button" data-act="diagnose" class="small">连接诊断</button></div></section>`;
 }

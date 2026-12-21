@@ -447,8 +447,9 @@ class Lines:
                         "linked",
                         "已配对，切换聊天请先解绑整条连线",
                     )
-            result = team.admin(action, fields, operator=operator)
-            if self.library and line["empty"]:
+            first = bool(self.library and line["empty"])
+            result = team.admin(action, fields, operator=operator, initialize_rules=first)
+            if first:
                 self.library.provision(team, line["id"])
             return result
 

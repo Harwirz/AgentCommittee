@@ -8,7 +8,7 @@ from dataclasses import dataclass
 
 from .. import history, rules
 from ..core import Team
-from ..errors import require
+from ..errors import Rejected, require
 from ..store import Store, encode
 from .layout import RULES, checked
 
@@ -141,6 +141,8 @@ class Library:
     def update(self, db, action, lid):
         """One SQLite transaction covers the record, chair receipt and index."""
         if action == "delete_line":
+            # Reject a redirected path before the archive and index disappear.
+            self._cleanup_paths(lid)
             db.execute("DELETE FROM directory.line_index WHERE id=?", (lid,))
             db.execute("INSERT INTO directory.removed_lines VALUES(?)", (lid,))
         elif action in {"end_line", "archive_line", "rename_line"} and (
@@ -180,6 +182,22 @@ class Library:
                 self._archived(team.store.path, row)
                 lines.teams = tuple(t for t in lines.teams if t is not team) or (self.create(),)
 
+    def _cleanup_paths(self, lid):
+        directory = self.layout.line_dir(lid)
+        files = [
+            checked(directory, directory / name)
+            for name in (
+                "records.sqlite3",
+                "records.sqlite3-journal",
+                "records.sqlite3-shm",
+                "records.sqlite3-wal",
+                RULES,
+            )
+        ]
+        require(all(not p.exists() or p.is_file() for p in files), "path", "连线文件类型异常。")
+        assets = checked(directory, directory / "artifacts")
+        return files, (assets, directory)
+
     def clean(self):
         # Leave independently added files and external artifacts alone. A locked
         # file (e.g. open in an editor) is retried at the next launch.
@@ -191,21 +209,14 @@ class Library:
                     "storage",
                     "待清理的连线仍在使用。",
                 )
-                directory = self.layout.line_dir(lid)
                 try:
-                    for name in (
-                        "records.sqlite3",
-                        "records.sqlite3-journal",
-                        "records.sqlite3-shm",
-                        "records.sqlite3-wal",
-                        RULES,
-                    ):
-                        checked(directory, directory / name).unlink(missing_ok=True)
-                    assets = checked(directory, directory / "artifacts")
-                    for folder in (assets, directory):
+                    files, folders = self._cleanup_paths(lid)
+                    for path in files:
+                        path.unlink(missing_ok=True)
+                    for folder in folders:
                         if folder.is_dir() and not any(folder.iterdir()):
                             folder.rmdir()
-                except OSError:
+                except (OSError, Rejected):
                     continue
                 db.execute("DELETE FROM removed_lines WHERE id=?", (lid,))
 

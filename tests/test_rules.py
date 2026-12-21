@@ -6,11 +6,12 @@ from concurrent.futures import ThreadPoolExecutor
 
 import pytest
 
-from committee import rules
+from committee import demo, rules
 from committee.authority import Principal
 from committee.errors import Rejected
 from committee.lines import Lines
 from committee.protocol import COMMANDS
+from committee.simulation import SimulatedMember
 from committee.storage.layout import RULES
 from tests.support import fields, serve
 from tests.test_lines import act, call, edit, endpoint, pair
@@ -77,6 +78,55 @@ def test_first_use_context_loss_and_two_real_work_results(group):
     lines = Lines(up.open())
     assert "靛蓝" not in str(lines.export(x)) and "朱红" not in str(lines.export(y))
     assert call(lines, b, "get_rules")["rules"]["markdown"] == files[0].read_text("utf8")
+
+
+class OriginalChat(SimulatedMember):
+    """Reuse just the deterministic collection loop, with authenticated test identities."""
+
+    def __init__(self, lines, lid, actor):
+        self.lines, self.lid, self.actor = lines, lid, actor
+        self.name, self.private = actor.source, []
+
+    def __call__(self, action, **params):
+        result = call(self.lines, self.actor, action, **params)
+        if "rules" in result:
+            assert result["rules"]["revision"] == self.lid + ".v2"
+        assert "next_ticket" not in result
+        return result
+
+
+def test_concurrent_managed_exercises_swap_roles_and_reopen(group):
+    up, lines, x, a, b = group
+    y, c, d = pair(lines, "蓝线")
+
+    def exercise(args):
+        lid, left, right = args
+        publish(lines, lid, f"# 本线约定 {lid}")
+        peers = [OriginalChat(lines, lid, actor) for actor in (left, right)]
+        folder = up.layout.line_dir(lid)
+        team = next(t for t in lines.teams if t.store.path.parent == folder)
+        result = demo.exercise(team, folder / "artifacts", *peers)
+        assert "4/5" in result["before"] and "5/5" in result["review"]
+        assert result["version"] == 2
+        return [m for peer in peers for m in peer.private]
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        personal = list(pool.map(exercise, [(x, a, b), (y, d, c)]))
+    restored = Lines(up.open())
+    for lid, other, writer in [(x, y, a), (y, x, d)]:
+        state = restored.state(lid)
+        assert len(state["tasks"]) == 3
+        assert all(t["state"] == "completed" for t in state["tasks"])
+        assert all(d["state"] == "acked" for d in state["deliveries"])
+        assert all(m["rules_version"] == 2 for m in state["messages"])
+        assert set(state["rules"]["received"]) == {"codex", "antigravity"}
+        assert (
+            up.layout.line_dir(lid) / "artifacts" / (writer.source + "-writes") / "review.json"
+        ).is_file()
+        saved = json.dumps(restored.export(lid))
+        assert other not in saved and lid in saved
+        assert all(marker not in saved for pair_markers in personal for marker in pair_markers)
+        assert lid in call(restored, writer, "get_rules")["rules"]["markdown"]
 
 
 def test_gate_on_change_idempotent_retry_and_hold(group):

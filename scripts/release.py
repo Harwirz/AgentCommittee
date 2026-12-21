@@ -86,6 +86,7 @@ FILES = (
     "docs/evidence/relay.json",
     "docs/evidence/console.png",
     "docs/evidence/monitor.png",
+    "docs/evidence/rules.png",
     *(
         f"docs/evidence/{member}-writes/{artifact}"
         for member in ("codex", "antigravity")

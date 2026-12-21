@@ -5,11 +5,13 @@ temporary profile and a test service. Accepts no conversation, URL or API key.
 Only the synthetic read/ack operations below can receive a test tool grant.
 COMMITTEE_PROBE_WORKING=1 holds the first inference open during delivery.
 COMMITTEE_PROBE_LATE=1 binds the thread after its first subscription.
+COMMITTEE_PROBE_PLUGIN=1 registers a temporary plugin instead of a project MCP.
 """
 
 import json
 import os
 import queue
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -24,6 +26,7 @@ from uuid import UUID, uuid4
 
 from committee import wake
 from committee.clients import board_setup, desktop
+from committee.clients.plugin_catalog import Catalog
 from committee.simulation import lead
 from committee.storage.layout import RULES
 from tests.support import fields, serve
@@ -170,9 +173,30 @@ trust_level = "trusted"
 """,
         encoding="utf-8",
     )
-    (work / ".codex/config.toml").write_text(
-        f'[mcp_servers.agentcommittee]\nurl="{team.settings.origin}/mcp"\n', encoding="utf-8"
-    )
+    if team.library and os.environ.get("COMMITTEE_PROBE_PLUGIN") == "1":
+        # Only the loopback port in a disposable copy changes. There is no
+        # project fallback that could hide a missing or broken plugin.
+        source = Path(__file__).resolve().parents[1] / "plugins"
+        copy = root / "plugins"
+        shutil.copytree(source / "codex", copy / "codex")
+        shutil.copytree(source / ".agents", copy / ".agents")
+        manifest = copy / "codex/.mcp.json"
+        config = json.loads(manifest.read_bytes())
+        config["mcpServers"]["agentcommittee"]["url"] = team.settings.origin + "/mcp"
+        manifest.write_text(json.dumps(config), encoding="utf8")
+        program = client_program()
+        with (
+            patch.dict(os.environ, env, clear=True),
+            patch.object(desktop, "codex_program", lambda: program),
+        ):
+            catalog = Catalog(root)
+            catalog.add()
+            assert catalog.verified_cache()
+        print("Registered temporary catalog, no project MCP.")
+    else:
+        (work / ".codex/config.toml").write_text(
+            f'[mcp_servers.agentcommittee]\nurl="{team.settings.origin}/mcp"\n', encoding="utf-8"
+        )
     if team.library:
         data = team.library.layout.legacy
     else:
