@@ -1,5 +1,7 @@
 """Distribution boundaries and rollback, always on fresh synthetic trees."""
 
+import io
+import zipfile
 from pathlib import Path
 
 import pytest
@@ -9,6 +11,26 @@ from dev.tools import package, portable, prepare_lab, release
 from dev.tools.paths import ROOT, local
 
 REVISION = "1234567" * 5 + "12345"
+
+
+def test_normalize_sources_but_preserve_original_evidence():
+    assert release.canonical("committee/mail.py", b"a\r\nb\n") == b"a\nb\n"
+    assert release.canonical("dev/Test.cmd", b"a\r\nb\n") == b"a\r\nb\r\n"
+    assert release.canonical("dev/lab/Check.ps1", b"a\n") == b"a\r\n"
+    assert release.canonical("dev/records/evidence/codex-writes/checks.py", b"a\r\n") == b"a\r\n"
+    assert release.canonical("source.bin", b"\x00\r\n") == b"\x00\r\n"
+
+
+def test_compare_source_bytes_and_names_with_frozen_revision():
+    raw = io.BytesIO()
+    with zipfile.ZipFile(raw, "w") as archive:
+        archive.writestr("folder/", b"")
+        archive.writestr("folder/item", b"example\n")
+    release.compare_tree({"folder/item": b"example\n"}, raw.getvalue())
+    with pytest.raises(RuntimeError, match="内容"):
+        release.compare_tree({"folder/item": b"example\r\n"}, raw.getvalue())
+    with pytest.raises(RuntimeError, match="清单"):
+        release.compare_tree({}, raw.getvalue())
 
 
 @pytest.mark.parametrize(

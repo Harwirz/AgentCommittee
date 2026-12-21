@@ -1,6 +1,7 @@
 """Build a source snapshot and shared archive primitives without including local user state."""
 
 import hashlib
+import io
 import json
 import posixpath
 import re
@@ -123,6 +124,18 @@ def evidence():
         print("Simulation evidence", summary["completed"], summary["results"], summary["confirmed"])
 
 
+def canonical(name, data):
+    """Match .gitattributes even in checkouts created before the current EOL rules."""
+    if (
+        name.startswith("dev/records/evidence/")
+        or name.endswith((".png", ".ico"))
+        or b"\0" in data[:8192]
+    ):
+        return data
+    text = data.replace(b"\r\n", b"\n")
+    return text.replace(b"\n", b"\r\n") if name.endswith((".cmd", ".ps1")) else text
+
+
 def inputs(patterns=FILES):
     files = {}
     for pattern in patterns:
@@ -140,9 +153,7 @@ def inputs(patterns=FILES):
 
                 if set(_parse(data)) != {"mcp_servers"}:
                     raise ValueError("Unexpected local lab settings")
-            if name.endswith((".cmd", ".ps1")):
-                data = data.replace(b"\r\n", b"\n").replace(b"\n", b"\r\n")
-            files[name] = data
+            files[name] = canonical(name, data)
     return files
 
 
@@ -181,6 +192,17 @@ def history():
     return date.fromisoformat(day), body.strip()
 
 
+def compare_tree(files, tree):
+    """The source ZIP must have exactly the bytes and paths exported by Git."""
+    with zipfile.ZipFile(io.BytesIO(tree)) as archive:
+        entries = {item.filename for item in archive.infolist() if not item.is_dir()}
+        if entries != set(files):
+            raise RuntimeError("Git 导出和源码包的文件清单不一致。")
+        for name, data in files.items():
+            if archive.read(name) != data:
+                raise RuntimeError(f"源码包与提交内容不一致 {name}")
+
+
 def snapshot(files):
     """Check what a source release of this commit would actually expose."""
 
@@ -193,6 +215,7 @@ def snapshot(files):
     if git("status", "--porcelain=v1", "--untracked-files=all"):
         raise RuntimeError("请先核对并提交工作区改动，再构建正式版本。")
     revision = git("rev-parse", "HEAD")
+    compare_tree(files, subprocess.check_output(["git", "archive", "--format=zip", revision], cwd=ROOT))
     tag = "v" + __version__
     if git("tag", "--list", tag) and git("rev-list", "-n", "1", tag) != revision:
         raise RuntimeError("该版本已经指向其他提交。请先更新版本号。")

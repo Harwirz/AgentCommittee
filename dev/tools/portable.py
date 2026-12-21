@@ -7,7 +7,7 @@ from pathlib import Path
 
 from committee import __version__
 from dev.tools.paths import FREEZE, ROOT, local
-from dev.tools.release import PLUGINS, archive, check_content, digest, history, inputs
+from dev.tools.release import PLUGINS, archive, canonical, check_content, digest, history, inputs
 
 NAME = "AgentCommittee"
 ZIP = f"{NAME}-{__version__}-windows-x64.zip"
@@ -88,7 +88,7 @@ def assembled(revision):
         if OMIT_RUNTIME.search(rel):
             continue
         data = path.read_bytes()
-        if rel.startswith("_internal/committee/") and data != assets.pop(
+        if rel.startswith("_internal/committee/") and canonical(rel, data) != assets.pop(
             rel[len("_internal/") :], None
         ):
             raise ValueError("Outdated runtime asset " + rel)
