@@ -1,12 +1,13 @@
 """Loopback-only ASGI services. Management and MCP use distinct credentials."""
 
 import hmac
+import re
 from contextlib import asynccontextmanager, suppress
 from pathlib import Path
 
 import anyio
 from fastapi import FastAPI, Request
-from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
+from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, StreamingResponse
 from mcp.server.transport_security import RequestBodyLimitMiddleware
 from starlette.datastructures import Headers
 from starlette.routing import Route
@@ -19,16 +20,18 @@ from .core import Team
 from .errors import Rejected, require
 from .lines import Lines
 from .mcp import transport
+from .panel import origin as local_origin
 
 ASSETS = Path(__file__).with_name("ui")
 
 
 class LocalOnly:
-    def __init__(self, app, origin, admin, access):
+    def __init__(self, app, origin, admin, access, panel=None):
         self.app = app
         self.origin = origin
         self.admin = ("Bearer " + admin).encode()
         self.access = access
+        self.panel = panel
 
     async def __call__(self, scope, receive, send):
         if scope["type"] != "http":
@@ -37,7 +40,29 @@ class LocalOnly:
         client = scope.get("client")
         if not client or client[0] != "127.0.0.1":
             return await JSONResponse({"error": "loopback"}, 403)(scope, receive, send)
-        if headers.getlist("host") != [self.origin.removeprefix("http://")]:
+        path = scope["path"]
+        port = scope["server"][1]
+        expected = self.origin
+        redirect = None
+        if self.panel:
+            expected = local_origin(port)
+            base = port == self.panel.base
+            ui = port == self.panel.port
+            if path == "/instance" and port in {self.panel.base, self.panel.port, self.panel.candidate}:
+                pass
+            elif not ui and path == "/" and base:
+                redirect = local_origin(self.panel.port) + "/"
+            elif path.startswith(("/mcp", "/bridge/", "/sidecar/", "/codex/")):
+                if not base:
+                    return await JSONResponse({}, 404)(scope, receive, send)
+            elif not ui and not (
+                base
+                and path.startswith("/api/")
+                and "origin" not in headers
+                and hmac.compare_digest(headers.get("authorization", "").encode(), self.admin)
+            ):
+                return await JSONResponse({}, 404)(scope, receive, send)
+        if headers.getlist("host") != [expected.removeprefix("http://")]:
             return await JSONResponse({"error": "host"}, 421)(scope, receive, send)
         # The plugin may launch the empty shell in a top-level browser tab.
         # No cross-site reads, subframes, scripts, or management calls.
@@ -48,11 +73,14 @@ class LocalOnly:
             and headers.get("sec-fetch-dest") == "document"
             and headers.get("sec-fetch-user") == "?1"
         )
-        if headers.getlist("origin") not in ([], [self.origin]) or (
+        if headers.getlist("origin") not in ([], [expected]) or (
             headers.get("sec-fetch-site") == "cross-site" and not launch
         ):
             return await JSONResponse({"error": "origin"}, 403)(scope, receive, send)
-        path = scope["path"]
+        if redirect:
+            return await RedirectResponse(redirect, headers={"cache-control": "no-store"})(
+                scope, receive, send
+            )
         control = path.startswith("/api/")
         if control or path.startswith("/browser/") or path in ("/sidecar/claim", "/bridge/next"):
             raw = headers.get("authorization", "")
@@ -125,7 +153,16 @@ def overview(team, channels, line_id=None):
     return {**state, "wake_channels": public}
 
 
-def make_app(team: Team, admin: str, *, stopping=lambda: False, request_stop=None, driver=None):
+def make_app(
+    team: Team,
+    admin: str,
+    *,
+    stopping=lambda: False,
+    request_stop=None,
+    driver=None,
+    panel=None,
+    directory=None,
+):
     lines = Lines(team)
     if driver:
         driver.teams = lambda: lines.teams
@@ -160,18 +197,23 @@ def make_app(team: Team, admin: str, *, stopping=lambda: False, request_stop=Non
 
     @asynccontextmanager
     async def lifespan(_app):
+        if panel:
+            await panel.start()
+            access.switch(local_origin(panel.port))
         async with manager.run(), anyio.create_task_group() as group:
             group.start_soon(sweep)
             if driver:
                 group.start_soon(deliver)
             yield
+            if panel:
+                panel.close()
             group.cancel_scope.cancel()
         if driver:
             driver.close()
 
     api = FastAPI(lifespan=lifespan, docs_url=None, openapi_url=None, redoc_url=None)
     api.add_middleware(RequestBodyLimitMiddleware, max_body_size=65536)
-    api.add_middleware(LocalOnly, origin=team.settings.origin, admin=admin, access=access)
+    api.add_middleware(LocalOnly, origin=team.settings.origin, admin=admin, access=access, panel=panel)
     # Stateless JSON MCP has no server events. Return 405 for a standalone
     # GET instead of leaving a redundant SSE request open during shutdown.
     api.router.routes.append(Route("/mcp", endpoint=manager.asgi_app, methods=["POST"]))
@@ -196,6 +238,7 @@ def make_app(team: Team, admin: str, *, stopping=lambda: False, request_stop=Non
             "access.js",
             "app.css",
             "lines.js",
+            "settings.js",
             "forms.js",
             "views.js",
             "icons.svg",
@@ -237,7 +280,7 @@ def make_app(team: Team, admin: str, *, stopping=lambda: False, request_stop=Non
     @api.get("/api/state")
     def state(line_id: str | None = None):
         try:
-            return overview(lines, channels(), line_id)
+            return {**overview(lines, channels(), line_id), "management": panel is not None}
         except Rejected as exc:
             return JSONResponse(exc.public(), exc.status)
 
@@ -301,6 +344,17 @@ def make_app(team: Team, admin: str, *, stopping=lambda: False, request_stop=Non
 
         return StreamingResponse(stream(), media_type="text/event-stream")
 
+    if panel:
+        from .management import Administration
+
+        @api.get("/instance")
+        def instance(challenge: str = ""):
+            if not re.fullmatch("[a-f0-9]{48}", challenge):
+                return JSONResponse({}, 400)
+            return panel.answer(admin, challenge, team.service_id)
+
+        Administration(panel, directory, lines, channels, access).routes(api, admin, request_stop)
+
     @api.post("/api/{action}")
     async def execute(action: str, request: Request):
         try:
@@ -318,9 +372,7 @@ def make_app(team: Team, admin: str, *, stopping=lambda: False, request_stop=Non
                 board.notify()
                 return {"service_id": team.service_id, "stopping": True}
             operator = request.scope["committee.operator"]
-            result = await anyio.to_thread.run_sync(
-                lambda: lines.admin(action, params, operator=operator)
-            )
+            result = await anyio.to_thread.run_sync(board.admin, action, params, operator)
             on_delivery(result.get("delivery_status"))
             return result
         except Rejected as exc:

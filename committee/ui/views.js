@@ -101,6 +101,7 @@ export function renderBar(s) {
     ${s.line.ended==null?`${s.line.empty?'':button('pause',s.paused?'恢复派发':'暂停派发',s.paused?'play':'pause','',s.paused?'warn':'')}
     ${s.line.empty?'':`<button data-act="issues">${icon('inbox')}未决事项<span class="num ${total?'attention':''}">${total}</span></button>`}
     ${button('diagnose','连接诊断','signal')}`:''}
+    ${s.management?button('settings','设置'):''}
     <span class="leader">${avatar('leader',true)}组长</span>${mini('logout','退出控制台','logout')}`;
 }
 
@@ -151,6 +152,7 @@ function memberCard(m,s) {
       ${mini('member',label(id)+' 接入管理','more',id)}
     </div>
     ${held?'':turnButton(direct,id)}
+    ${s.management&&m.adapter==='codex'?button('settings','项目直达设置','','codex','linkRow'):''}
     ${!held&&!direct&&canLink&&m.binding_id?button('linkNative','连接原聊天','link',id,'linkRow offerLink'):''}
   </article>`;
 }

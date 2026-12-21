@@ -21,13 +21,18 @@ class BrowserAccess:
     def __init__(self, team, admin):
         self.store = team.store
         self.clock = team.clock
-        self.scope = (
-            "committee/browser/v1/" + team.settings.origin + "/" + team.settings.project_id + "/"
-        )
+        self.project = team.settings.project_id
         self.secret = admin.encode()
         self.lock = RLock()
         self.challenges = {}
         self.sessions = {}
+        self.switch(team.settings.origin)
+
+    def switch(self, origin):
+        with self.lock:
+            self.scope = "committee/browser/v1/" + origin + "/" + self.project + "/"
+            self.sessions.clear()
+            self.challenges.clear()
 
     def device(self, public):
         return hmac.digest(self.secret, self.scope.encode() + public, "sha256").hex()

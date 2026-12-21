@@ -13,7 +13,6 @@ EXCLUDE = (
     "IPython",
     "notebook",
     "pandas",
-    "tkinter",
     "pytest",
     "torch",
     "tensorflow",

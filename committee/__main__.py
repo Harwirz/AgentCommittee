@@ -13,7 +13,11 @@ def main():
     parser = argparse.ArgumentParser(description="双成员本地调度器")
     parser.add_argument(
         "command",
+        nargs="?",
+        default="open",
         choices=(
+            "open",
+            "choose",
             "serve",
             "stop",
             "login",
@@ -42,6 +46,16 @@ def main():
             launcher.serve(team.settings, team)
         return
     settings = Settings.load(args.config)
+    if args.command in {"open", "choose"}:
+        from . import welcome
+
+        if args.config:
+            parser.error("启动器用于默认本机项目")
+        if args.command == "choose":
+            welcome.choose()
+        else:
+            welcome.run()
+        return
     if args.command == "setup":
         from . import setup_windows
 

@@ -101,12 +101,46 @@ def frame(project, watch, notice):
     return f"event: notification\ndata: {data}\n\n"
 
 
+@dataclass(eq=False, repr=False)
+class Stream:
+    subscription: tuple | None = None
+
+
 class Board:
     def __init__(self, lines, admin, stopping):
         self.lines = lines
         self.auth = ("Bearer " + stream_token(admin)).encode()
         self.stopping = stopping
         self.changed = anyio.Event()
+        self.waiting = {}
+
+    def enter(self, target, stream):
+        with self.lines.lock:
+            self.waiting.pop(target, None)
+            stream.subscription = attach(self.lines, target)
+            if not stream.subscription:
+                # Only the latest, never-attached stream may accept a first
+                # binding. No durable registry of unrelated Codex chats.
+                self.waiting[target] = stream
+
+    def leave(self, target, stream):
+        with self.lines.lock:
+            if self.waiting.get(target) is stream:
+                del self.waiting[target]
+            if stream.subscription:
+                detach(*stream.subscription)
+
+    def admin(self, action, params, operator):
+        if action not in {"create_line", "decide_link", "link_native"}:
+            return self.lines.admin(action, params, operator=operator)
+        with self.lines.lock:
+            result = self.lines.admin(action, params, operator=operator)
+            for target, stream in tuple(self.waiting.items()):
+                subscription = attach(self.lines, target)
+                if subscription:
+                    del self.waiting[target]
+                    stream.subscription = subscription
+            return result
 
     def notify(self):
         self.changed.set()
@@ -150,23 +184,24 @@ class Board:
         return StreamingResponse(self.events(watch), media_type="text/event-stream")
 
     async def events(self, watch):
-        subscription = None
+        stream = Stream()
         try:
             with anyio.CancelScope(shield=True):
-                subscription = await anyio.to_thread.run_sync(attach, self.lines, watch.caller)
+                await anyio.to_thread.run_sync(self.enter, watch.caller, stream)
             # Give unrelated local chats a quiet stream too. Codex reconnects
             # repeatedly if an unpaired chat receives an HTTP error instead.
             yield "event: ready\ndata: {}\n\n"
             while not self.stopping():
                 changed = self.changed
                 delay = HEARTBEAT
+                subscription = stream.subscription
                 if subscription:
                     notice, delay = await anyio.to_thread.run_sync(take, *subscription)
                     if delay is None:
                         # This stream lost its original binding. Never follow it
                         # into another one, even if the chat is re-paired.
                         await anyio.to_thread.run_sync(detach, *subscription)
-                        subscription = None
+                        stream.subscription = None
                         continue
                     if notice:
                         yield frame(self.lines.settings.project_id, watch, notice)
@@ -175,6 +210,5 @@ class Board:
                 if timeout.cancel_called and delay == HEARTBEAT:
                     yield ": keep-alive\n\n"
         finally:
-            if subscription:
-                with anyio.CancelScope(shield=True):
-                    await anyio.to_thread.run_sync(detach, *subscription)
+            with anyio.CancelScope(shield=True):
+                await anyio.to_thread.run_sync(self.leave, watch.caller, stream)

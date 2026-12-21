@@ -1118,3 +1118,48 @@ def test_direct_pair_ui_simultaneous_discussions_and_mobile(browser, tmp_path):
         assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
         assert not errors
         page.close()
+
+
+def test_preferences_and_direct_preview(browser, tmp_path, monkeypatch):
+    from committee import launcher, management
+
+    home = tmp_path / "home"
+    home.mkdir()
+    monkeypatch.setenv("CODEX_HOME", str(home))
+    work = tmp_path / "虚拟项目"
+    work.mkdir()
+    original = management.Administration.__init__
+
+    def isolated(self, *args):
+        original(self, *args)
+        self.personal = True
+        self.config = tmp_path / "isolated"
+
+    monkeypatch.setattr(management.Administration, "__init__", isolated)
+    key = launcher.key(tmp_path, create=True)
+    with serve(tmp_path / "browser.db", management=True, admin_token=key) as (team, leader):
+        page, errors = login(browser, team, leader)
+        page.locator("#toolbar [data-act=settings]").click()
+        page.locator("#preferences [data-op=codex]").click()
+        page.locator("#localProject").fill(str(work))
+        page.locator("[data-op=enable]").click()
+        page.get_by_role("button", name="确认开启直达").wait_for()
+        assert not list(home.iterdir())
+        page.get_by_role("button", name="确认开启直达").click()
+        page.locator("#dialog").wait_for(state="hidden")
+        page.reload()
+        page.locator("#toolbar [data-act=settings]").click()
+        page.locator("#preferences [data-op=codex]").click()
+        page.get_by_text("配置已核实").wait_for()
+        screenshot(page, "direct-settings")
+        assert not any(token in page.locator("body").inner_text() for token in ("acb_", key))
+        page.set_viewport_size({"width": 390, "height": 800})
+        assert page.evaluate(
+            "document.querySelector('#editor').scrollWidth<=document.querySelector('#editor').clientWidth"
+        )
+        page.locator("[data-op=disable]").click()
+        page.get_by_role("button", name="确认撤销项目直达").click()
+        page.locator("#dialog").wait_for(state="hidden")
+        assert not (home / "config.toml").exists()
+        assert not errors
+        page.close()

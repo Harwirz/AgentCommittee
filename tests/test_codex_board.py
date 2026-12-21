@@ -345,3 +345,32 @@ def test_deprecated_hook_cannot_modify_sleep_or_reserve(tmp_path, monkeypatch):
         )
         assert not result["isError"] and json.loads(result["content"][0]["text"]) == {}
         assert not native(team)["turn_connected"] and wake.reserve(team, "codex").message_id == mid
+
+
+def test_only_latest_unpaired_subscription_accepts_first_link(tmp_path):
+    from committee.authority import OWNER
+
+    team = Team(tmp_path / "streams.db", Settings())
+    service = board.Board(Lines(team), "synthetic", lambda: False)
+    target = str(uuid4())
+    old, new, other = board.Stream(), board.Stream(), board.Stream()
+    service.enter(target, old)
+    service.enter(target, new)
+    service.enter(str(uuid4()), other)
+    service.leave(target, old)
+
+    def bind():
+        service.admin(
+            "link_native",
+            fields(conversation_id=target, auto=True, **member_info(team, "codex")),
+            OWNER,
+        )
+
+    bind()
+    assert new.subscription and not old.subscription and not other.subscription
+    first = new.subscription
+    lead(team, "unlink_native", **member_info(team, "codex"))
+    bind()
+    assert board.take(*first) == (None, None) and not native(team)["turn_connected"]
+    service.leave(target, new)
+    assert len(service.waiting) == 1

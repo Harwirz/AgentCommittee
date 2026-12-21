@@ -1,0 +1,228 @@
+"""The desktop launcher. No transcript, credential or user-supplied URL crosses a command line."""
+
+import os
+import sqlite3
+import sys
+import time
+import webbrowser
+from contextlib import closing
+from pathlib import Path
+
+import httpx
+
+from . import __version__, launcher
+from .config import Settings
+from .errors import Rejected, require
+from .panel import bound, identify, origin
+
+
+def locate(settings):
+    directory = launcher.data_dir(settings)
+    try:
+        with bound(settings.port):
+            return None
+    except Rejected:
+        pass
+    try:
+        secret = launcher.key(directory)
+        with httpx.Client(base_url=settings.origin, timeout=2, trust_env=False) as client:
+            info = identify(client, secret)
+        if info["port"] != settings.port:
+            with httpx.Client(base_url=origin(info["port"]), timeout=2, trust_env=False) as client:
+                require(
+                    identify(client, secret)["instance"] == info["instance"],
+                    "instance",
+                    "控制台与本机服务不匹配。",
+                )
+        return info
+    except (OSError, ValueError, httpx.HTTPError, Rejected) as exc:
+        raise Rejected(
+            "occupied",
+            f"通信端口 {settings.port} 被占用或服务还在启动。旧版运行中请先用 Stop.cmd 安全停止。请勿向未知页面粘贴密钥。",
+        ) from exc
+
+
+def launch(settings, start=launcher.spawn, *, timeout=35):
+    # Serialize the check + launch window even when a shortcut is double-clicked.
+    directory = launcher.data_dir(settings)
+    directory.mkdir(parents=True, exist_ok=True)
+    with closing(sqlite3.connect(directory / "launch.lock", timeout=timeout)) as lock:
+        lock.execute("BEGIN IMMEDIATE")
+        return _open(settings, start, timeout)
+
+
+def _open(settings, start, timeout):
+    info = locate(settings)
+    if info:
+        return info
+    process = start("serve")
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        time.sleep(0.25)
+        try:
+            info = locate(settings)
+        except Rejected:
+            continue
+        if info:
+            return info
+        if process.poll() is not None:
+            break
+    raise Rejected("startup", "服务尚未就绪。请检查数据目录权限和诊断信息，再点重试。")
+
+
+def shortcut(folder=None):
+    import pythoncom
+    from win32com.shell import shell, shellcon
+
+    root = (
+        Path(sys.executable).resolve().parents[1]
+        if getattr(sys, "frozen", False)
+        else Path(__file__).resolve().parents[1]
+    )
+    target = root / "AgentCommittee.cmd"
+    require(target.is_file(), "shortcut", "启动文件缺失，请检查安装目录。")
+    if folder is None:
+        folder = Path(shell.SHGetFolderPath(0, shellcon.CSIDL_DESKTOPDIRECTORY, None, 0))
+    file = folder / "Agent Committee.lnk"
+    require(not file.exists() and not file.is_symlink(), "shortcut", "已有同名快捷方式，已保留。")
+    link = pythoncom.CoCreateInstance(
+        shell.CLSID_ShellLink, None, pythoncom.CLSCTX_INPROC_SERVER, shell.IID_IShellLink
+    )
+    link.SetPath(str(target))
+    link.SetWorkingDirectory(str(root))
+    link.SetShowCmd(7)
+    link.SetDescription("打开本机 Agent Committee 组长控制台")
+    link.QueryInterface(pythoncom.IID_IPersistFile).Save(str(file), 0)
+    return file
+
+
+def choose():
+    import tkinter as tk
+    from tkinter.filedialog import askdirectory
+
+    root = tk.Tk()
+    root.withdraw()
+    try:
+        selected = askdirectory(title="选择 Codex 本地项目", mustexist=True, parent=root)
+        if selected:
+            sys.stdout.buffer.write(str(Path(selected)).encode("utf-8"))
+    finally:
+        root.destroy()
+
+
+def window(root, settings, *, opener=webbrowser.open):
+    import tkinter as tk
+    from tkinter import ttk
+
+    directory = launcher.data_dir(settings)
+    root.title("Agent Committee")
+    root.resizable(False, False)
+    style = ttk.Style(root)
+    style.configure("AC.TButton", font=("Microsoft YaHei UI", 10), padding=(10, 6))
+    frame = ttk.Frame(root, padding=(24, 19))
+    frame.grid()
+    title = tk.StringVar(value="正在检查本机服务…")
+    detail = tk.StringVar()
+    status = tk.StringVar()
+    ttk.Label(
+        frame,
+        text="Agent Committee    v" + __version__,
+        foreground="#206a56",
+        font=("Segoe UI Semibold", 11),
+    ).grid(sticky="w")
+    ttk.Label(frame, textvariable=title, font=("Microsoft YaHei UI", 15, "bold")).grid(
+        sticky="w", pady=(6, 4)
+    )
+    ttk.Label(frame, textvariable=detail, wraplength=435, font=("Microsoft YaHei UI", 10)).grid(
+        sticky="w"
+    )
+    actions = ttk.Frame(frame)
+    actions.grid(sticky="w", pady=(17, 5))
+    tools = ttk.Frame(frame)
+    tools.grid(sticky="w")
+    ttk.Label(
+        frame,
+        textvariable=status,
+        wraplength=435,
+        foreground="#275749",
+        font=("Microsoft YaHei UI", 10),
+    ).grid(sticky="w", pady=(11, 0))
+    ttk.Label(
+        frame,
+        text="关掉这个窗口不影响协作。停止服务和插件管理在网页「设置」。",
+        font=("Microsoft YaHei UI", 9),
+    ).grid(sticky="w", pady=(7, 0))
+
+    def guard(action):
+        def wrapped():
+            try:
+                action()
+            except (RuntimeError, Rejected) as exc:
+                status.set(str(exc))
+            except Exception as exc:
+                status.set(f"操作未完成（{type(exc).__name__}）。请核对当前安装和文件权限。")
+
+        return wrapped
+
+    def button(parent, text, action):
+        control = ttk.Button(parent, text=text, style="AC.TButton", command=guard(action))
+        control.pack(side="left", padx=(0, 7))
+        return control
+
+    def open_console():
+        title.set("正在核实本机服务…")
+        status.set("")
+        copy_button.configure(state="disabled")
+        root.update_idletasks()
+        try:
+            info = launch(settings)
+        except Rejected as exc:
+            title.set("暂时无法打开控制台")
+            detail.set(str(exc))
+            primary.configure(text="重试")
+            return
+        url = origin(info["port"])
+        title.set("控制台已就绪")
+        detail.set(url + "     ·     服务 v" + info["version"] + "   " + info["instance"])
+        primary.configure(text="打开控制台")
+        copy_button.configure(state="normal")
+        if not opener(url + "/"):
+            status.set("请在浏览器手动打开上面的本机地址。")
+        else:
+            status.set("首次使用请复制密钥，在控制台登录并勾选保持登录。")
+
+    def copy():
+        info = locate(settings)
+        require(info, "offline", "服务已停止，请先打开控制台。")
+        launcher.copy(launcher.key(directory))
+        status.set("已复制。只粘贴到 " + origin(info["port"]) + " 的组长登录框。")
+
+    def diagnostics():
+        try:
+            info = locate(settings)
+            reason = (
+                f"已核实服务 {info['instance']}，网页端口 {info['port']}。" if info else "服务未启动。"
+            )
+        except Rejected as exc:
+            reason = str(exc)
+        status.set(reason + f" 通信端口 {settings.port}。数据目录 {directory}")
+
+    def show_folder():
+        directory.mkdir(parents=True, exist_ok=True)
+        os.startfile(directory)
+
+    primary = button(actions, "打开控制台", open_console)
+    copy_button = button(actions, "复制组长密钥", copy)
+    copy_button.configure(state="disabled")
+    button(actions, "创建桌面快捷方式", lambda: status.set("已创建 " + shortcut().name))
+    button(tools, "打开数据目录", show_folder)
+    button(tools, "查看诊断", diagnostics)
+    return guard(open_console)
+
+
+def run():
+    import tkinter as tk
+
+    root = tk.Tk()
+    root.after(50, window(root, Settings()))
+    root.mainloop()

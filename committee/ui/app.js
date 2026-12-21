@@ -286,6 +286,10 @@ async function act(action,id) {
   const person=state.members.find(m=>m.agent_id===id);
   const task=state.tasks.find(t=>t.id===id);
   switch (action) {
+    case 'settings': {
+      const settings=await import('./settings.js');
+      return settings.openSettings(api,state,id,toast);
+    }
     case 'line': return selectLine(id);
     case 'connections': switchPanel('left'); $('left').scrollTop=0; break;
     case 'lineMenu': case 'newLine': case 'renameLine': case 'endLine':

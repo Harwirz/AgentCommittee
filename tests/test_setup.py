@@ -164,6 +164,10 @@ def test_real_plugin_manager_in_isolated_profile(registration, tmp_path, monkeyp
                 root / "plugins/antigravity" / name
             ).read_bytes()
         assert (data / "client.cmd").exists()
+        new = root / "plugins/antigravity/skills/committee/SKILL.md"
+        new.write_bytes(new.read_bytes() + b"\nUpgrade test\n")
+        setup.upgrade(*registration, portable=False)
+        assert (config / "plugins/committee/skills/committee/SKILL.md").read_bytes() == new.read_bytes()
     finally:
         setup.restore(*registration)
     assert not catalog.exists()

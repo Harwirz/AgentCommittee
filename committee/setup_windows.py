@@ -202,7 +202,7 @@ def _without_worker(current, old, worker=SIDECAR):
     return old if doc == previous else _json(doc)
 
 
-def restore(root, data, config):
+def _record(root, data, config):
     import win32crypt
 
     journal = data / STATE
@@ -215,6 +215,39 @@ def restore(root, data, config):
         "path",
         "客户端目录已变。请在登记时的账户撤销。",
     )
+    return record, files
+
+
+def upgrade(root, data, config, portable):
+    """Upgrade owned files only. Keep the original pre-install undo record."""
+    from .board_setup import _apply
+
+    record, files = _record(root, data, config)
+    require(record.get("plugins"), "setup", "请先登记两端插件。")
+    files.update(_plugin_files(config))
+    journal = data / STATE
+    original = _snapshot(journal)
+    replacements = {"client": _registration(root, portable)}
+    replacements.update(
+        {"plugin/" + name: (root / "plugins" / "antigravity" / name).read_bytes() for name in AG_FILES}
+    )
+    plan = []
+    for name, value in replacements.items():
+        old = _snapshot(files[name])
+        require(
+            old and digest(old.decode()) == record["expected"].get(name),
+            "changed",
+            "已有插件文件发生修改，请核对后再升级。",
+        )
+        plan.append((files[name], old, value))
+        record["expected"][name] = digest(value.decode())
+    Catalog(root).upgrade()
+    _apply([*plan, (journal, original, _protect(encode(record).encode()))])
+
+
+def restore(root, data, config):
+    journal = data / STATE
+    record, files = _record(root, data, config)
     plugins = record.get("plugins", False)
     if plugins:
         files.update(_plugin_files(config))
@@ -295,7 +328,9 @@ def run(data):
             print("移除该项目的功能开关。撤销最后一个项目时一并移除本机地址。")
         if input("确认执行请输 Y > ").strip().lower() == "y":
             board_setup.configure(data, project, option == "6")
-            print("已更新。请在 Codex 重新加载项目配置，回到原聊天，无需重新配对。")
+            print(
+                "已更新。新聊天会读取配置。已打开的聊天若仍未接入，可在工作结束后完全退出并重开 Codex，回到原聊天，无需重新配对。"
+            )
         return
     if option == "5":
         print("通过 Codex 官方管理器原地更新 Agent Committee。不改 Antigravity 或审批设置。")

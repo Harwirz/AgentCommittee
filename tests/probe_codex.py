@@ -47,6 +47,8 @@ class LocalModel(BaseHTTPRequestHandler):
         request = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
         index = len(model.calls)
         model.calls.append((time.monotonic(), str(request["input"])))
+        if hasattr(model, "release"):
+            model.release.wait(10)
         self.send_response(200)
         self.send_header("Content-Type", "text/event-stream")
         self.send_header("Connection", "close")
@@ -173,7 +175,7 @@ trust_level = "trusted"
     return work, env
 
 
-def exchange(proc, work, team, leader, model):
+def exchange(proc, work, team, leader, model, scenario=None):
     inbox = queue.Queue()
 
     def reader():
@@ -226,13 +228,17 @@ def exchange(proc, work, team, leader, model):
         capabilities={"experimentalApi": True},
     )
     write(method="initialized", params={})
+    if scenario is not None:
+        return scenario(request, wait)
     new = request(
         "thread/start", cwd=str(work), modelProvider="local_test", model="synthetic", ephemeral=False
     )
     assert new["modelProvider"] == "local_test"
     target = new["thread"]["id"]
     UUID(target)
-    link(team, "codex", address=target)
+    late = os.environ.get("COMMITTEE_PROBE_LATE") == "1"
+    if not late:
+        link(team, "codex", address=target)
     sender = link(team, "antigravity", auto=False)
     lead(team, "set_approval_mode", mode="manual", expected_revision=0)
     lid = leader.get("/api/state").raise_for_status().json()["line"]["id"]
@@ -248,6 +254,16 @@ def exchange(proc, work, team, leader, model):
             lambda m: m.get("method") == "item/started" and m["params"]["item"]["type"] == "sleep"
         )
         assert sleeping["params"]["item"]["durationMs"] == DELAY
+        if late and cycle == 0:
+            from tests.test_native import member_info
+
+            assert not team.receivers
+            leader.post(
+                "/api/link_native",
+                json=fields(
+                    line_id=lid, conversation_id=target, auto=True, **member_info(team, "codex")
+                ),
+            ).raise_for_status()
         assert any(m["native"].get("turn_active") for m in team.state()["members"] if m["native"])
         mid = call(team, sender, "send_message", to="codex", body=f"synthetic-body-{cycle}")[
             "message_id"
@@ -278,7 +294,7 @@ def exchange(proc, work, team, leader, model):
     print("Verified one turn, three native sleep wakeups, no queue entries.")
 
 
-def main():
+def client_program():
     if (
         not __debug__
         or sys.platform != "win32"
@@ -288,27 +304,36 @@ def main():
     cmd = desktop.codex_program()
     if not cmd or not desktop.is_codex(Path(cmd)):
         raise RuntimeError("The Windows Store Codex client is required")
+    return cmd
+
+
+def run_probe(work, env, team, leader, model, scenario=None):
+    cmd = client_program()
+    with subprocess.Popen(
+        [cmd, "app-server", "--stdio"],
+        env=env,
+        cwd=work,
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.DEVNULL,
+        creationflags=subprocess.CREATE_NO_WINDOW,
+    ) as proc:
+        try:
+            return exchange(proc, work, team, leader, model, scenario)
+        finally:
+            proc.stdin.close()
+            try:
+                proc.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                proc.terminate()
+
+
+def main():
     with tempfile.TemporaryDirectory(prefix="committee-native-test-") as name:
         root = Path(name).resolve()
         with fixed_model() as model, serve(root / "synthetic.db") as (team, leader):
             work, env = isolated_profile(root, team, leader, model)
-            with subprocess.Popen(
-                [cmd, "app-server", "--stdio"],
-                env=env,
-                cwd=work,
-                stdin=subprocess.PIPE,
-                stdout=subprocess.PIPE,
-                stderr=subprocess.DEVNULL,
-                creationflags=subprocess.CREATE_NO_WINDOW,
-            ) as proc:
-                try:
-                    exchange(proc, work, team, leader, model)
-                finally:
-                    proc.stdin.close()
-                    try:
-                        proc.wait(timeout=5)
-                    except subprocess.TimeoutExpired:
-                        proc.terminate()
+            run_probe(work, env, team, leader, model)
 
 
 if __name__ == "__main__":

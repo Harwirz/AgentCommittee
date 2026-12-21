@@ -26,13 +26,25 @@ def fields(**data):
 
 
 @contextmanager
-def serve(path, settings=None, *, port=0, clock=time.time, admin_token=None, driver=None):
+def serve(
+    path, settings=None, *, port=0, clock=time.time, admin_token=None, driver=None, management=False
+):
     with socket.socket() as sock:
         sock.bind(("127.0.0.1", port))
         options = (settings or Settings()).model_copy(update={"port": sock.getsockname()[1]})
         team = Team(path, options, clock=clock)
         token = admin_token or "acl_" + secrets.token_urlsafe(32)
-        app = make_app(team, token, stopping=lambda: server.should_exit, driver=driver)
+        from committee.panel import Panel
+
+        panel = Panel(path.parent, options.port) if management else None
+        app = make_app(
+            team,
+            token,
+            stopping=lambda: server.should_exit,
+            driver=driver,
+            panel=panel,
+            directory=path.parent,
+        )
         server = uvicorn.Server(
             uvicorn.Config(
                 app,
@@ -43,6 +55,8 @@ def serve(path, settings=None, *, port=0, clock=time.time, admin_token=None, dri
                 timeout_graceful_shutdown=3,
             )
         )
+        if panel:
+            panel.server = server
         worker = threading.Thread(target=server.run, kwargs={"sockets": [sock]}, daemon=True)
         worker.start()
         try:

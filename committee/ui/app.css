@@ -379,6 +379,19 @@ dialog::backdrop {background:#132c2559;backdrop-filter:blur(2px)}
 }
 
 .directPair {border-top:1px solid var(--line);padding-top:13px}
+#preferences,.pref {display:grid;gap:10px;min-width:0}
+.pref {padding:10px 0 14px;border-bottom:1px solid var(--line)}
+.pref:last-child {border-bottom:0;padding-bottom:0}
+.pref p,.projectEntry {font-size:14px;line-height:1.6}
+.pref small,.projectEntry small {color:var(--muted);font-weight:400;display:block}
+.pref h3 small {display:inline;font-weight:500;margin-left:6px}
+.prefTabs,.prefActions,.projectEntry {display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.prefTabs {background:#f1f5f3;border-radius:10px;padding:4px}
+.prefTabs button {flex:1;background:transparent;border:0;white-space:nowrap}
+.prefTabs button.chosen {background:white;color:#116751;box-shadow:0 1px 4px #142e2419}
+.prefActions input,.projectEntry span {flex:1;min-width:100px}
+.projectEntry span {overflow-wrap:anywhere}
+@media(max-width:540px){#toolbar button[data-act=diagnose] {display:none}}
 .directPair summary {cursor:pointer;color:var(--green);font-size:13px;font-weight:550}
 .directPair label {margin-top:12px}
 .directPair input:not([type=checkbox]) {font-family:Consolas,monospace;font-size:13px}

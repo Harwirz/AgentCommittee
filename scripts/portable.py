@@ -21,6 +21,11 @@ BUNDLE = ROOT / "build/freeze/bundle/AgentCommittee"
 
 
 def entry(command):
+    if command == "open":
+        return (
+            '@echo off\r\ncd /d "%~dp0"\r\n'
+            'start "" /min "%~dp0runtime\\AgentCommittee.exe" open\r\n'
+        ).encode("ascii")
     return (
         "@echo off\r\nsetlocal DisableDelayedExpansion\r\nchcp 65001 >nul\r\n"
         'cd /d "%~dp0"\r\n'
@@ -79,6 +84,7 @@ def bundle():
         or k in ("README.md", "AGENT_TEAM_SPEC.md", "requirements.lock")
     }
     selected.update({k + ".cmd": entry(v) for k, v in COMMANDS.items()})
+    selected["AgentCommittee.cmd"] = entry("open")
     selected.update(notices(source))
     for path in BUNDLE.rglob("*"):
         if path.resolve() != path or path.is_symlink():

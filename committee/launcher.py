@@ -29,9 +29,16 @@ def start_if_registered(settings, directory):
             probe.bind(("127.0.0.1", settings.port))
         except OSError:
             return None
+    return spawn("serve")
+
+
+def spawn(command, *, capture=False):
     frozen = bool(getattr(sys, "frozen", False))
     root = Path(sys.executable).resolve().parent if frozen else Path(__file__).resolve().parents[1]
-    args = [sys.executable, "serve"] if frozen else [sys.executable, "-m", "committee", "serve"]
+    python = Path(sys.executable)
+    if not frozen and python.name.lower() == "pythonw.exe":
+        python = python.with_name("python.exe")
+    args = [sys.executable, command] if frozen else [str(python), "-m", "committee", command]
     return subprocess.Popen(
         args,
         cwd=root,
@@ -41,7 +48,7 @@ def start_if_registered(settings, directory):
             if not k.upper().startswith(("ANTIGRAVITY_", "AGENTAPI_"))
         },
         stdin=subprocess.DEVNULL,
-        stdout=subprocess.DEVNULL,
+        stdout=subprocess.PIPE if capture else subprocess.DEVNULL,
         stderr=subprocess.DEVNULL,
         creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
     )
@@ -76,6 +83,7 @@ def serve(settings, team=None):
     import uvicorn
 
     from .core import Team
+    from .panel import Panel
     from .web import make_app
 
     # Claim both resources before recovery can alter live deliveries.
@@ -86,7 +94,9 @@ def serve(settings, team=None):
         sock.bind(("127.0.0.1", settings.port))
         admin = key(directory, create=True)
         driver = None
+        panel = None
         if team is None:
+            panel = Panel(directory, settings.port)
             team = Team(directory / "team.sqlite3", settings, secret=admin.encode())
             if sys.platform == "win32":
                 from .bridge import Driver
@@ -103,7 +113,13 @@ def serve(settings, team=None):
         server = uvicorn.Server(
             uvicorn.Config(
                 make_app(
-                    team, admin, stopping=lambda: server.should_exit, request_stop=stop, driver=driver
+                    team,
+                    admin,
+                    stopping=lambda: server.should_exit,
+                    request_stop=stop,
+                    driver=driver,
+                    panel=panel,
+                    directory=directory,
                 ),
                 host="127.0.0.1",
                 port=settings.port,
@@ -114,6 +130,8 @@ def serve(settings, team=None):
                 timeout_graceful_shutdown=25,
             )
         )
+        if panel:
+            panel.server = server
         server.run(sockets=[sock])
 
 

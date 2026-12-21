@@ -129,7 +129,37 @@ def _apply(plan):
         raise
 
 
-def configure(data, project, enabled):
+def projects(data):
+    saved = _snapshot(data / STATE)
+    if not saved:
+        return []
+    names = json.loads(saved)["projects"]
+    require(isinstance(names, dict), "config", "直达登记记录异常。")
+    return sorted(names, key=str.casefold)
+
+
+def ready(data, project):
+    """Check the actual two TOML blocks, independently of the live subscription."""
+    if project not in projects(data):
+        return False
+    home = Path(os.environ.get("CODEX_HOME") or Path.home() / ".codex")
+    user = _snapshot(home / "config.toml")
+    workspace = _snapshot(Path(project) / ".codex" / "config.toml")
+    expected = _flags(_user_block(data, create=False))["multi_agent_v2"]
+    flags = _flags(user)
+    local = _flags(workspace)
+    multi = flags.get("multi_agent_v2")
+    enabled = local.get("multi_agent_v2")
+    return bool(
+        isinstance(multi, dict)
+        and isinstance(enabled, dict)
+        and multi.get("message_board_remote") == expected["message_board_remote"]
+        and local.get("agent_message_board") is True
+        and enabled.get("enabled") is True
+    )
+
+
+def configure(data, project, enabled, *, preview=False):
     """The caller explicitly selects the project. Never auto-trust a workspace."""
     project = Path(project).resolve(strict=True)
     home = Path(os.environ.get("CODEX_HOME") or Path.home() / ".codex").resolve(strict=True)
@@ -165,7 +195,7 @@ def configure(data, project, enabled):
         changed = _project(old, False)
         if (projects.pop(name) or old is None) and not changed:
             changed = None
-    block = _user_block(data, create=enabled and saved is None)
+    block = _user_block(data, create=not preview and enabled and saved is None)
     original = _remove(before, block)
     updated = original + block if projects else original
     if projects:
@@ -186,4 +216,5 @@ def configure(data, project, enabled):
     if not enabled:
         changes.reverse()
     record = json.dumps(state, ensure_ascii=False, indent=2).encode() if projects else None
-    _apply([*changes, (journal, saved, record)])
+    if not preview:
+        _apply([*changes, (journal, saved, record)])
