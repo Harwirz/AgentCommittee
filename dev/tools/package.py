@@ -154,7 +154,7 @@ def main():
     )
     args = parser.parse_args()
     if args.verify:
-        verify(RELEASE, revision=release.snapshot(release.inputs()))
+        verify(RELEASE, revision=release.published_revision(RELEASE / portable.ZIP))
         smoke.verify(RELEASE / portable.ZIP)
     else:
         build()

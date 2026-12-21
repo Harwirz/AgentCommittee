@@ -203,12 +203,24 @@ def compare_tree(files, tree):
                 raise RuntimeError(f"源码包与提交内容不一致 {name}")
 
 
+def git(*args):
+    return subprocess.check_output(["git", *args], cwd=ROOT).decode("utf8").strip()
+
+
+def published_revision(package):
+    """After publication, verify against the version tag even as development continues."""
+    tag = "v" + __version__
+    if not git("tag", "--list", tag):
+        return snapshot(inputs())
+    notes = git("for-each-ref", "--format=%(contents)", "refs/tags/" + tag)
+    recorded = re.search(r"^Windows x64 SHA-256 (\w+)$", notes, re.MULTILINE)
+    if recorded and recorded[1].lower() != digest(package):
+        raise RuntimeError("压缩包与版本标签中的 SHA-256 不一致。")
+    return git("rev-list", "-n", "1", tag)
+
+
 def snapshot(files):
     """Check what a source release of this commit would actually expose."""
-
-    def git(*args):
-        return subprocess.check_output(["git", *args], cwd=ROOT).decode("utf8").strip()
-
     tracked = set(git("ls-files", "-z").rstrip("\0").split("\0"))
     if tracked != set(files):
         raise RuntimeError("请核对 Git 与源码清单的差异 " + ", ".join(sorted(tracked ^ set(files))))

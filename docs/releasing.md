@@ -21,7 +21,18 @@ python -m pip check
 3. 执行 `.\dev\Package.cmd`。校验会检查受版本管理的文件与源码清单、相对链接、环境依赖、应用版本、静态检查、格式与完整测试。漏测、失败或未提交的改动会停止正式构建。
 4. 构建器从现有应用标志生成 Windows 图标，编译无控制台启动器，打包运行库及插件。用临时用户目录验证中文路径、登记与撤销、应用入口、服务重启、准则、导出和 MCP。测试只操作独立资料和虚构会话，不能证明真实聊天的自动唤醒表现。
 5. 程序核对每个解压文件和 ZIP，复查构建期间的源码一致性后，才将候选目录切换到 `release`。已有旧版本先保留到 `dev/archive/releases/日期/v版本`。同版本不覆盖，遇到额外文件或内容差异会停下。失败时先查 `dev/work/logs` 和命令输出。
-6. 使用 `.\dev\Package.cmd --verify` 单独复验当前版本。确认后创建同名本地注释标签，例如 `git tag -a v1.1.0 -m "Agent Committee 1.1.0"`。已发布的标签和附件不覆盖，修复另增版本。若持有本机首次迁移清单，可用 `python -m dev.tools.archive_index` 刷新历史目录索引。
+6. 使用 `.\dev\Package.cmd --verify` 单独复验当前版本。确认后为该提交创建同名本地注释标签，记下 Windows 包和源码包的校验值。已发布的标签和附件不覆盖，修复另增版本。若持有本机首次迁移清单，可用 `python -m dev.tools.archive_index` 刷新历史目录索引。
+
+以下示例适用于已完成复验、尚未打标签的版本。将版本号换成本次发布号，核实当前提交与 `release/README.md` 相同后再运行。
+
+```powershell
+$version = '1.1.1'
+$product = (Get-FileHash -LiteralPath "release\AgentCommittee-$version-windows-x64.zip").Hash.ToLowerInvariant()
+$source = (Get-FileHash -LiteralPath "dev\work\packages\AgentCommittee-$version-source.zip").Hash.ToLowerInvariant()
+git tag -a "v$version" -m "Agent Committee $version" -m "Windows x64 SHA-256 $product" -m "Source SHA-256 $source"
+```
+
+复验已打标签的产品时，工具使用标签指向的提交，并比对标签中记录的 Windows 包摘要。后续只改开发工具也可复验该产品。正式构建仍要求新版本对应干净提交。项目未配置代码签名，只有本地标签和摘要不能证明发布者身份。
 
 ## 交付物
 

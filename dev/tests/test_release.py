@@ -7,7 +7,7 @@ from pathlib import Path
 import pytest
 
 from committee import __version__
-from dev.tools import package, portable, prepare_lab, release
+from dev.tools import archive_index, package, portable, prepare_lab, release
 from dev.tools.paths import ROOT, local
 
 REVISION = "1234567" * 5 + "12345"
@@ -19,6 +19,33 @@ def test_normalize_sources_but_preserve_original_evidence():
     assert release.canonical("dev/lab/Check.ps1", b"a\n") == b"a\r\n"
     assert release.canonical("dev/records/evidence/codex-writes/checks.py", b"a\r\n") == b"a\r\n"
     assert release.canonical("source.bin", b"\x00\r\n") == b"\x00\r\n"
+
+
+def test_archive_counts_only_top_level_downloads(tmp_path):
+    (tmp_path / "inventory.csv").write_text("File,Archive,Bytes,Modified,SHA256\n", encoding="utf8")
+    folder = tmp_path / "releases/2026-12-21/v1.1.0"
+    nested = folder / portable.NAME / "runtime/_internal"
+    nested.mkdir(parents=True)
+    (nested / "base_library.zip").touch()
+    (folder / "AgentCommittee-1.1.0-windows-x64.zip").touch()
+    (folder / "SHA256SUMS.txt").touch()
+    archive_index.refresh(tmp_path)
+    assert "1 ZIP · 0 wheel · 1 份校验" in (tmp_path / "README.md").read_text(encoding="utf8")
+
+
+def test_verification_pins_tag_and_hash_as_development_moves_on(tmp_path, monkeypatch):
+    product = tmp_path / portable.ZIP
+    product.write_bytes(b"approved")
+    replies = {
+        "tag": "v" + __version__,
+        "for-each-ref": "Windows x64 SHA-256 " + release.digest(product),
+        "rev-list": REVISION,
+    }
+    monkeypatch.setattr(release, "git", lambda command, *args: replies[command])
+    assert release.published_revision(product) == REVISION
+    product.write_bytes(b"edited")
+    with pytest.raises(RuntimeError, match="SHA-256"):
+        release.published_revision(product)
 
 
 def test_compare_source_bytes_and_names_with_frozen_revision():

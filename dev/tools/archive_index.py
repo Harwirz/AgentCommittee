@@ -21,7 +21,7 @@ CATEGORIES = {
 
 
 def refresh(folder=ARCHIVE):
-    manifest = local(folder / "inventory.csv")
+    manifest = local(folder / "inventory.csv", folder)
     counts = defaultdict(list)
     seen = set()
     with manifest.open(encoding="utf-8-sig", newline="") as stream:
@@ -52,9 +52,11 @@ def refresh(folder=ARCHIVE):
             day.glob("v*"), key=lambda p: tuple(map(int, p.name[1:].split("."))), reverse=True
         ):
             rel = version.relative_to(folder).as_posix()
-            zips = list(version.rglob("*.zip"))
-            wheels = list(version.rglob("*.whl"))
-            checks = list(version.rglob("*.sha256")) + list(version.rglob("SHA256SUMS.txt"))
+            # An extracted Windows runtime contains its own base_library.zip.
+            assets = [item for item in version.iterdir() if item.is_file()]
+            zips = [p for p in assets if p.suffix == ".zip"]
+            wheels = [p for p in assets if p.suffix == ".whl"]
+            checks = [p for p in assets if p.suffix == ".sha256" or p.name == "SHA256SUMS.txt"]
             lines.append(
                 f"| {day.name} | [{version.name}]({rel}/) | {len(zips)} ZIP · {len(wheels)} wheel · {len(checks)} 份校验 |"
             )
@@ -77,7 +79,7 @@ def refresh(folder=ARCHIVE):
                 f"| [{label}]({category}/) | {min(dates)} 至 {max(dates)} | {len(group):,} | {sum(sizes) / 2**20:.2f} MiB |"
             )
     lines += ["", f"清单 SHA-256　`{digest(manifest)}`", ""]
-    local(folder / "README.md").write_text("\n".join(lines), encoding="utf8", newline="\n")
+    local(folder / "README.md", folder).write_text("\n".join(lines), encoding="utf8", newline="\n")
     print("Verified initial archive", len(seen), "files", digest(manifest))
 
 
