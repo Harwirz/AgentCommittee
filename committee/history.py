@@ -5,7 +5,7 @@ from bisect import bisect_right
 from collections import defaultdict
 from datetime import datetime
 
-from . import binding
+from . import binding, rules
 from .errors import require
 from .store import encode
 
@@ -37,6 +37,7 @@ def capture(team, db):
     return {
         "members": [{k: m[k] for k in ("agent_id", "adapter", "role")} for m in view["members"]],
         **{k: view[k] for k in COLLECTIONS},
+        "rules_history": rules.versions(db),
     }
 
 
@@ -132,6 +133,8 @@ def _reset(db, now):
     db.execute("""UPDATE project SET paused=0,queue_head=0,revision=revision+1,
                   approval_mode='auto',approval_revision=0""")
     for table in (
+        "rule_reads",
+        "rule_versions",
         "native_wakes",
         "probes",
         "delivery",

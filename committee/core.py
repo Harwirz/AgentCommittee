@@ -5,7 +5,7 @@ import secrets
 import time
 from pathlib import Path
 
-from . import approvals, binding, control, handoff, mail, native, probe, tasks
+from . import approvals, binding, control, handoff, mail, native, probe, rules, tasks
 from .adapters import ADAPTERS, timing
 from .authority import OWNER, require_chair
 from .config import Settings
@@ -164,10 +164,16 @@ class Team:
                     else:
                         actor = binding.authenticate(db, proof, now)
                     result = self._member_call(
-                        db, now, actor, action, rid, data, time.monotonic() < stop
+                        db, now, actor, action, rid, data, time.monotonic() < stop, direct
                     )
                 if result is not None:
                     if direct:
+                        if (
+                            action in {"sync", "read_inbox", "get_task", "list_members"}
+                            and actor["control"] == "team"
+                            and (action == "sync" or actor["ticket_epoch"] == actor["epoch"])
+                        ):
+                            result = {**result, **rules.receive(db, actor, now)}
                         native.seen(db, actor, now, action)
                         self.store.changed(db)
                         return result
@@ -177,9 +183,12 @@ class Team:
             # A bounded long poll never holds a database lock while waiting.
             time.sleep(min(0.2, max(0, stop - time.monotonic())))
 
-    def _member_call(self, db, now, actor, action, rid, data, waiting):
+    def _member_call(self, db, now, actor, action, rid, data, waiting, direct):
         control.gate(db, actor, action)
         handoff.check(db, actor, action, data)
+        if action == "get_rules":
+            require(direct, "native_identity", "议事准则仅供已确认的原聊天取得。", 403)
+            return rules.receive(db, actor, now, explicit=True, known=data["known_revision"])
         if action == "sync":
             return control.sync(db, actor)
         if action == "get_task":
@@ -193,6 +202,8 @@ class Team:
             }
 
         def execute():
+            if direct:
+                rules.before_write(db, actor, action)
             if action == "read_inbox":
                 batch = mail.claim(db, actor, data["after"], data["limit"], now, data["only"])
                 if waiting and not batch["ids"]:

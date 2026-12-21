@@ -100,6 +100,12 @@ class Sync(MemberCall):
     """恢复后核对积压和当前任务版本，再领取消息并重新接受任务。"""
 
 
+class GetRules(MemberCall):
+    """原聊天核对本线常驻议事准则。初次参与或不记得全文时省略 known_revision。已持有全文时传上次的 revision，只在更新时返回全文。"""
+
+    known_revision: Key | None = None
+
+
 class SelfHold(MemberCall):
     """暂停自己的团队收发。仅在返回已接管后向用户确认，不传递私聊内容。"""
 
@@ -186,6 +192,7 @@ TOOLS = {
     "request_resume": RequestResume,
     "set_busy": Presence,
     "sync": Sync,
+    "get_rules": GetRules,
 }
 ADMIN = {
     "decide_link": DecideLink,

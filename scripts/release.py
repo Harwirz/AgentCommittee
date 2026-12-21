@@ -77,6 +77,7 @@ FILES = (
     "docs/compatibility.md",
     "docs/roadmap.md",
     "docs/storage.md",
+    "docs/rules.md",
     "docs/native.md",
     "docs/operations.md",
     "docs/test-report.md",

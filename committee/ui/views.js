@@ -210,7 +210,7 @@ function message(s,m,records,all,task,selected) {
   return `<article class="message ${m.kind}${m.approval==='pending'?' awaitingApproval':''}" data-message="${m.id}" tabindex="-1">${avatar(m.sender)}
     <div class="grow"><div class="msgHead"><b>${pretty(m.sender)}</b>${audience}
       ${types[m.kind]?`<em>${types[m.kind]}</em>`:''}${m.version?`<small>v${m.version}</small>`:''}
-      <time title="${date(m.sent_at)} · ${m.id}">${time(m.sent_at)}</time></div>
+      <time title="${date(m.sent_at)} · ${m.id}${m.rules_version?` · 发送时准则 v${m.rules_version}`:''}">${time(m.sent_at)}</time></div>
       ${task&&!selected?button('task',task.title,'list',task.id,'contextTask'):''}
       ${quote?`<button type="button" class="quoted" data-act="jump" data-id="${quote.id}" title="跳到原消息">${icon('reply')} <span>${pretty(quote.sender)} · ${esc(quote.body)}</span></button>`:''}
       <p>${esc(m.body)}</p>
@@ -222,7 +222,7 @@ function message(s,m,records,all,task,selected) {
 }
 
 function empty(s,filter,query) {
-  if(!query&&filter==='approval') return '<div class="empty"><h2>没有待审批的消息</h2><p>通过和驳回记录可在「全部」中查看。</p></div>';
+  if(!query&&filter==='approval') return '<div class="empty"><h2>没有待审批的消息</h2><p>通过和驳回记录可在「团队讨论」中查看。</p></div>';
   if(query||filter!=='all') return '<div class="empty"><h2>没有匹配的消息</h2><p>试试其他关键词或筛选条件。</p></div>';
   const fresh=s.line.empty;
   const title=fresh?'新建一条连线':s.line.ended!=null?'这条连线没有消息':s.line.linked.length===2?'两端已连接':'等待聊天接入';
@@ -241,7 +241,8 @@ export function renderFeed(s,selected,filter,scroll=false,focus='') {
   const task=s.tasks.find(t=>t.id===selected);
   const reviewing=filter==='approval';
   const count=s.messages.filter(m=>m.approval==='pending').length;
-  $('approvalTab').hidden=s.line.ended!=null||(!reviewing&&!count&&s.approval_mode!=='manual');
+  $('approvalTab').hidden=s.line.ended!=null||(!s.library&&!reviewing&&!count&&s.approval_mode!=='manual');
+  $('rulesTab').hidden=!s.library;
   $('approvalCount').textContent=count;
   $('approvalCount').classList.toggle('attention',count>0);
   $('center').classList.toggle('reviewing',reviewing);

@@ -21,10 +21,10 @@ export function panel(title,html,submit='',onSubmit,kind='primary') {
     submitBtn.disabled=true;
     $('formError').textContent='';
     try {
-      await onSubmit(Object.fromEntries(new FormData(form)));
-      dlg.close();
+      const close=await onSubmit(Object.fromEntries(new FormData(form)));
+      if(close!==false&&submitBtn.isConnected) dlg.close();
     } catch(err) {
-      if ($('formError')) $('formError').textContent=err.message;
+      if (submitBtn.isConnected&&$('formError')) $('formError').textContent=err.message;
     } finally { submitBtn.disabled=false; }
   };
   if (!dlg.open) dlg.showModal();

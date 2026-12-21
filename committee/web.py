@@ -240,6 +240,8 @@ def make_app(
             "app.css",
             "lines.js",
             "settings.js",
+            "rules.js",
+            "onboarding.js",
             "forms.js",
             "views.js",
             "icons.svg",
@@ -286,6 +288,13 @@ def make_app(
                 "management": panel is not None,
                 "library": bool(lines.library),
             }
+        except Rejected as exc:
+            return JSONResponse(exc.public(), exc.status)
+
+    @api.get("/api/lines/{line_id}/rules")
+    def document(line_id: str, version: int | None = None):
+        try:
+            return lines.document(line_id, version)
         except Rejected as exc:
             return JSONResponse(exc.public(), exc.status)
 

@@ -84,6 +84,14 @@ def test_copy_resume_stable_identity_and_no_double_import(tmp_path, monkeypatch,
         actual = lines.export(lid)
         actual.pop("exported")
         expected[lid].pop("exported")
+        if lid != past:
+            [base] = actual["rules_history"]
+            assert base["version"] == 1 and base["after_seq"] == max(
+                (m["seq"] for m in actual["messages"]), default=0
+            )
+            assert all(m["rules_version"] is None for m in actual["messages"])
+            assert not expected[lid]["rules_history"]
+            actual["rules_history"] = []
         assert actual == expected[lid]
         assert lid in json.dumps(actual)
     assert lines.state(x)["members"][0]["control"] == "held"
@@ -107,6 +115,7 @@ def test_durable_live_history_edits_and_confirmed_deletion(tmp_path, monkeypatch
     extra.write_text("mine")
     external = tmp_path / "export.json"
     external.write_text(json.dumps(lines.export(x)))
+    call(lines, b, "get_rules")
     call(lines, b, "send_message", to="codex", body="before")
     edit(lines, "rename_line", x, name="乙")
     assert up.layout.line_dir(x) == folder and lines.state(x)["line"]["name"] == "乙"
@@ -180,6 +189,7 @@ def test_rollback_rejects_modified_data(tmp_path, monkeypatch):
     assert not up.layout.active and launcher.key(up.layout.legacy) == initial
     assert call(old, a, "connect")["status"] == "linked"
     lines = Lines(up.open())
+    call(lines, a, "get_rules")
     call(lines, a, "send_message", to="antigravity", body="after")
     with pytest.raises(Rejected, match="变更"):
         up.rollback()

@@ -9,6 +9,7 @@ const drafts=new Map();
 let context=null;
 let requested=history.state?.line||'auto', requestNo=0;
 let switching=false;
+let policy=null;
 const readOnly=()=>state?.line.ended!=null || state?.line.empty;
 const lineKey=id=>'line/'+id+'/';
 let syncedAt=0;
@@ -88,8 +89,10 @@ function render(jump=false) {
   refreshDelivery(state);
   renderDetail(state,selected);
   renderComposer();
+  if(filter==='rules') policy?.sync(state);
 }
 function discard(id) {
+  policy?.forget(id);
   for(const key of drafts.keys()) if(key.startsWith(lineKey(id))) drafts.delete(key);
   if(context?.startsWith(lineKey(id))) {
     context=null; $('body').value=''; quote=null;
@@ -271,7 +274,23 @@ function switchPanel(name) {
 }
 function setFilter(value) {
   filter=value;
-  for (const el of document.querySelectorAll('[data-filter]')) el.setAttribute('aria-pressed',String(el.dataset.filter===filter));
+  const tab=['approval','rules'].includes(value)?value:'all';
+  for (const el of document.querySelectorAll('[data-filter]')) el.setAttribute('aria-pressed',String(el.dataset.filter===tab));
+  $('discussionFilter').hidden=tab!=='all';
+  $('discussionFilter').value=tab==='all'?value:'all';
+  $('center').classList.toggle('readingRules',value==='rules');
+  $('rulesPane').hidden=value!=='rules';
+  if(value!=='rules') policy?.close();
+}
+$('discussionFilter').onchange=e=>{
+  setFilter(e.target.value);
+  renderFeed(state,selected,filter,true);
+};
+async function openPolicy(){
+  const id=state.line.id;
+  selected=''; quote=null; clearSearch(); setFilter('rules'); render(true);
+  if(!policy) policy=await import('./rules.js');
+  if(state.line.id===id&&filter==='rules') await policy.open(state,api,send,toast);
 }
 async function download(line) {
   const record=await api('lines/'+encodeURIComponent(line.id)+'/export');
@@ -294,8 +313,18 @@ async function act(action,id) {
       await api('settings/'+action,{line_id:id,request_id:crypto.randomUUID()});
       $('dialog').close(); break;
     case 'line': return selectLine(id);
+    case 'newLine':
+      if(state.library){
+        const flow=await import('./onboarding.js');
+        return flow.create(state,api,send,openPolicy);
+      }
+      return lineAction(state,action,id,send,download);
+    case 'copyJoin':
+      await navigator.clipboard.writeText('用 committee 把当前聊天接到『'+state.line.name+'』');
+      toast('已复制。发给准备接入的原聊天，再回这里核对尾号。');
+      break;
     case 'connections': switchPanel('left'); $('left').scrollTop=0; break;
-    case 'lineMenu': case 'newLine': case 'renameLine': case 'endLine':
+    case 'lineMenu': case 'renameLine': case 'endLine':
     case 'archiveLine': case 'deleteLine': case 'export':
       return lineAction(state,action,id,send,download);
     case 'find':
@@ -377,6 +406,10 @@ document.addEventListener('click',async e=>{
   if (!el||el.disabled||switching) return;
   if (el.dataset.panel) return switchPanel(el.dataset.panel);
   if (el.dataset.filter) {
+    if(el.dataset.filter==='rules'){
+      try {await openPolicy();} catch(err){toast(err.message);}
+      return;
+    }
     setFilter(el.dataset.filter);
     if(filter==='approval') {
       selected=''; quote=null; clearSearch(); render(true);

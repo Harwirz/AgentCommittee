@@ -51,14 +51,17 @@
             </select>
             <button class="iconOnly" data-act="find" aria-label="搜索本连线" title="搜索本连线"><svg class="i"><use href="/assets/icons.svg#search"/></svg></button><button class="iconOnly" data-act="export" aria-label="导出当前连线" title="导出当前连线"><svg class="i"><use href="/assets/icons.svg#download"/></svg></button></div>
           <div id="searchBar" hidden><input type="search" id="findMessage" placeholder="搜索本连线的消息" aria-label="搜索本连线的消息"><small id="matches"></small><button data-act="find" class="small">关闭</button></div>
-          <div class="tabs" role="group" aria-label="消息筛选">
-            <button data-filter="all" aria-pressed="true">全部</button>
-            <button data-filter="public" aria-pressed="false">公开</button>
-            <button data-filter="direct" aria-pressed="false">定向</button>
-            <button data-filter="knowledge" aria-pressed="false">团队知识</button>
+          <div class="tabs" role="group" aria-label="连线内容">
+            <button data-filter="all" aria-pressed="true">团队讨论</button>
+            <button id="rulesTab" data-filter="rules" aria-pressed="false" hidden>委员会议事准则</button>
             <button id="approvalTab" data-filter="approval" aria-pressed="false" hidden>待审批 <span id="approvalCount" class="num"></span></button>
+            <select id="discussionFilter" aria-label="筛选团队讨论">
+              <option value="all">筛选</option><option value="public">公开</option>
+              <option value="direct">定向</option><option value="knowledge">团队知识</option>
+            </select>
           </div>
         </div>
+        <section id="rulesPane" aria-label="本线委员会议事准则" hidden></section>
         <div id="manual" hidden></div>
         <section id="feed" aria-label="讨论消息" tabindex="0"></section>
         <button id="jumpLatest" hidden data-act="latest" class="small">回到最新 ↓</button>

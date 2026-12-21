@@ -3,6 +3,8 @@
 Runs an installed Windows Store Codex against a fixed loopback model, a new
 temporary profile and a test service. Accepts no conversation, URL or API key.
 Only the synthetic read/ack operations below can receive a test tool grant.
+COMMITTEE_PROBE_WORKING=1 holds the first inference open during delivery.
+COMMITTEE_PROBE_LATE=1 binds the thread after its first subscription.
 """
 
 import json
@@ -16,12 +18,14 @@ import time
 from contextlib import contextmanager
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 from uuid import UUID, uuid4
 
 from committee import wake
 from committee.clients import board_setup, desktop
 from committee.simulation import lead
+from committee.storage.layout import RULES
 from tests.support import fields, serve
 from tests.test_native import call, link
 
@@ -74,6 +78,8 @@ class LocalModel(BaseHTTPRequestHandler):
         else:
             phase = index % 3
             namespace, name, args = "clock", "sleep", {"duration_ms": DELAY}
+            if index == 0 and getattr(model, "working", False):
+                name, args = "curr_time", {}
             if phase:
                 assert model.number in model.calls[-1][1]
                 name, part = operation(phase, model.number)
@@ -167,13 +173,44 @@ trust_level = "trusted"
     (work / ".codex/config.toml").write_text(
         f'[mcp_servers.agentcommittee]\nurl="{team.settings.origin}/mcp"\n', encoding="utf-8"
     )
-    (data / "leader.key").write_text(leader.headers["Authorization"].split()[1], encoding="ascii")
+    if team.library:
+        data = team.library.layout.legacy
+    else:
+        (data / "leader.key").write_text(leader.headers["Authorization"].split()[1], encoding="ascii")
     with (
         patch.dict(os.environ, {"CODEX_HOME": str(home)}),
         patch.object(board_setup, "Settings", lambda: team.settings),
     ):
         board_setup.configure(data, work, True)
     return work, env
+
+
+def publish(leader, lid, marker):
+    state = leader.get("/api/state").raise_for_status().json()
+    doc = leader.get(f"/api/lines/{lid}/rules").raise_for_status().json()
+    result = (
+        leader.post(
+            "/api/publish_rules",
+            json=fields(
+                line_id=lid,
+                version=state["line"]["version"],
+                base_version=doc["current"]["version"],
+                draft_hash=doc["draft_hash"],
+                markdown=f"# Synthetic test\n\n{marker}",
+            ),
+        )
+        .raise_for_status()
+        .json()
+    )
+    assert result["published"] == doc["current"]["version"] + 1
+
+
+def until(check):
+    limit = time.monotonic() + 7
+    while not check():
+        if time.monotonic() >= limit:
+            raise TimeoutError("Missing test signal during inference")
+        time.sleep(0.02)
 
 
 def exchange(proc, work, team, leader, model, scenario=None):
@@ -243,6 +280,10 @@ def exchange(proc, work, team, leader, model, scenario=None):
     sender = link(team, "antigravity", auto=False)
     lead(team, "set_approval_mode", mode="manual", expected_revision=0)
     lid = leader.get("/api/state").raise_for_status().json()["line"]["id"]
+    model.working = os.environ.get("COMMITTEE_PROBE_WORKING") == "1"
+    if model.working:
+        model.release = threading.Event()
+    publish(leader, lid, "TEST-ORIGINAL-POLICY")
     turn = request(
         "turn/start",
         threadId=target,
@@ -251,10 +292,14 @@ def exchange(proc, work, team, leader, model, scenario=None):
     )["turn"]["id"]
     released = []
     for cycle in range(ROUNDS):
-        sleeping = wait(
-            lambda m: m.get("method") == "item/started" and m["params"]["item"]["type"] == "sleep"
-        )
-        assert sleeping["params"]["item"]["durationMs"] == DELAY
+        working = model.working and cycle == 0
+        if working:
+            until(lambda: model.calls and (late or team.receivers))
+        else:
+            sleeping = wait(
+                lambda m: m.get("method") == "item/started" and m["params"]["item"]["type"] == "sleep"
+            )
+            assert sleeping["params"]["item"]["durationMs"] == DELAY
         if late and cycle == 0:
             from tests.test_native import member_info
 
@@ -266,6 +311,10 @@ def exchange(proc, work, team, leader, model, scenario=None):
                 ),
             ).raise_for_status()
         assert any(m["native"].get("turn_active") for m in team.state()["members"] if m["native"])
+        if cycle == 1:
+            publish(leader, lid, "TEST-UPDATED-POLICY")
+            (model.line_dir / RULES).write_text("# TEST-UNPUBLISHED-DRAFT", encoding="utf8")
+        assert call(team, sender, "get_rules")["rules"]["version"] == (3 if cycle else 2)
         mid = call(team, sender, "send_message", to="codex", body=f"synthetic-body-{cycle}")[
             "message_id"
         ]
@@ -277,6 +326,10 @@ def exchange(proc, work, team, leader, model, scenario=None):
             "/api/decide_message", json=fields(line_id=lid, message_id=mid, approve=True)
         ).raise_for_status()
         assert not wake.reserve(team, "codex")
+        if working:
+            until(lambda: team.state()["deliveries"][0]["wake_status"] == "pushed")
+            assert len(model.calls) == 1
+            model.release.set()
     done = wait(lambda m: m.get("method") == "turn/completed")["params"]["turn"]
     assert done["id"] == turn and done["status"] == "completed" and starts == [turn]
     assert not request("thread/queue/list", threadId=target)["data"]
@@ -287,12 +340,18 @@ def exchange(proc, work, team, leader, model, scenario=None):
         at, text = model.calls[3 * i + 1]
         assert row["message_id"] in text and f"synthetic-body-{i}" not in text
         assert f"synthetic-body-{i}" in model.calls[3 * i + 2][1]
+        marker = "TEST-UPDATED-POLICY" if i else "TEST-ORIGINAL-POLICY"
+        assert marker in model.calls[3 * i + 2][1]
         if i:
             assert row["notified_at"] - deliveries[i - 1]["notified_at"] >= team.settings.wake_gap
         print(
             f"{i + 1}  release to notice {at - released[i]:.3f}s, push to ack {row['acked_at'] - row['notified_at']:.3f}s"
         )
-    print("Verified one turn, three native sleep wakeups, no queue entries.")
+    assert not any("TEST-UNPUBLISHED-DRAFT" in text for _, text in model.calls)
+    summary = leader.get("/api/state").raise_for_status().json()["rules"]
+    assert summary["received"]["codex"]["version"] == summary["version"] == 3
+    print("Verified one turn, no queue entries, two policy versions, no draft.")
+    print("First delivery:", "working" if model.working else "sleeping", "late binding:", late)
 
 
 def client_program():
@@ -332,8 +391,19 @@ def run_probe(work, env, team, leader, model, scenario=None):
 def main():
     with tempfile.TemporaryDirectory(prefix="committee-native-test-") as name:
         root = Path(name).resolve()
-        with fixed_model() as model, serve(root / "synthetic.db") as (team, leader):
-            work, env = isolated_profile(root, team, leader, model)
+        driver = SimpleNamespace(tick=lambda: None, close=lambda: None, channels=dict)
+        with (
+            fixed_model() as model,
+            serve(root / "synthetic.db", driver=driver, managed=True) as (primary, leader),
+        ):
+            work, env = isolated_profile(root, primary, leader, model)
+            lid = (
+                leader.post("/api/create_line", json=fields(name="Synthetic"))
+                .raise_for_status()
+                .json()["line_id"]
+            )
+            (team,) = driver.teams()
+            model.line_dir = primary.library.layout.line_dir(lid)
             run_probe(work, env, team, leader, model)
 
 

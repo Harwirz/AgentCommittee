@@ -27,13 +27,32 @@ def fields(**data):
 
 @contextmanager
 def serve(
-    path, settings=None, *, port=0, clock=time.time, admin_token=None, driver=None, management=False
+    path,
+    settings=None,
+    *,
+    port=0,
+    clock=time.time,
+    admin_token=None,
+    driver=None,
+    management=False,
+    managed=False,
 ):
     with socket.socket() as sock:
         sock.bind(("127.0.0.1", port))
         options = (settings or Settings()).model_copy(update={"port": sock.getsockname()[1]})
-        team = Team(path, options, clock=clock)
-        token = admin_token or "acl_" + secrets.token_urlsafe(32)
+        directory = path.parent
+        if managed:
+            from committee.storage.layout import Layout
+            from committee.storage.upgrade import Upgrade
+
+            directory = path.parent / "AgentCommittee" / options.project_id
+            layout = Layout(directory)
+            team = Upgrade(layout, options).open()
+            token = layout.key("leader")
+            management = True
+        else:
+            team = Team(path, options, clock=clock)
+            token = admin_token or "acl_" + secrets.token_urlsafe(32)
         from committee.console.panel import Panel
 
         panel = Panel(path.parent, options.port) if management else None
@@ -43,7 +62,7 @@ def serve(
             stopping=lambda: server.should_exit,
             driver=driver,
             panel=panel,
-            directory=path.parent,
+            directory=directory,
         )
         server = uvicorn.Server(
             uvicorn.Config(

@@ -6,7 +6,7 @@ import re
 import secrets
 from dataclasses import dataclass
 
-from .. import history
+from .. import history, rules
 from ..core import Team
 from ..errors import require
 from ..store import Store, encode
@@ -78,6 +78,8 @@ class Library:
         return team
 
     def load(self):
+        from ..lines import current
+
         with self.primary.store.transaction(write=False) as db:
             items = db.execute("SELECT * FROM line_index ORDER BY rowid").fetchall()
         result = []
@@ -89,15 +91,23 @@ class Library:
                 self._archived(path, row)
                 continue
             team = self._team(path, row["seed"])
-            with team.store.transaction(write=False) as db:
+            with team.store.transaction() as db:
                 slot = db.execute("SELECT * FROM line_slot").fetchone()
                 require(
                     slot["id"] == lid and not db.execute("SELECT 1 FROM line_history").fetchone(),
                     "storage",
                     "连线文件与索引不一致，已停止打开。",
                 )
+                if not current(db)["empty"]:
+                    rules.initialize(db, team.clock())
+                    rules.ensure_file(path.parent, db)
             result.append(team)
         return tuple(result) or (self.create(),)
+
+    def provision(self, team, lid):
+        with team.store.transaction() as db:
+            rules.initialize(db, team.clock())
+            rules.ensure_file(self.layout.line_dir(lid), db)
 
     def _archived(self, path, row):
         item = Archived(Store(path, self.primary.settings, self.primary.clock, existing=True))

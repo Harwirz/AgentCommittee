@@ -9,7 +9,7 @@ import time
 from contextlib import closing
 from dataclasses import dataclass
 
-from .. import history, native
+from .. import history, native, rules
 from ..core import Team
 from ..errors import require
 from ..store import encode
@@ -202,6 +202,11 @@ def _split(layout, backup, settings, master, checkpoint):
                 verify(db)
                 require(tables(db, SHARED) == original, "verify", "拆分活动连线后逐表核对失败。")
             staging.rename(folder / "records.sqlite3")
+            if not line["empty"]:
+                team.store.path = folder / "records.sqlite3"
+                with team.store.transaction() as db:
+                    rules.initialize(db, team.clock())
+                    rules.ensure_file(folder, db)
             checkpoint("line")
         verify(index)
     return counts

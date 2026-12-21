@@ -1164,3 +1164,122 @@ def test_preferences_and_direct_preview(browser, tmp_path, monkeypatch):
         assert not (home / "config.toml").exists()
         assert not errors
         page.close()
+
+
+def test_create_reuse_rules_diff_and_readonly_history(browser, tmp_path, monkeypatch):
+    from committee.console import management
+    from committee.storage.layout import RULES
+
+    home = tmp_path / "codex"
+    home.mkdir()
+    monkeypatch.setenv("CODEX_HOME", str(home))
+    work = tmp_path / "合同 研究"
+    work.mkdir()
+    original = management.Administration.__init__
+
+    def temporary(self, *args):
+        original(self, *args)
+        self.personal = True
+        self.config = tmp_path / "mock"
+
+    monkeypatch.setattr(management.Administration, "__init__", temporary)
+    with serve(tmp_path / "browser.db", managed=True) as (team, leader):
+        page, errors = login(browser, team, leader)
+        page.set_default_timeout(9000)
+        create = page.locator("#left [data-act=newLine]")
+        submit = page.locator("#editor button[type=submit]")
+        create.click()
+        page.locator("#editor [name=name]").fill("翻译工作")
+        page.locator("#localProject").fill(str(work))
+        screenshot(page, "onboarding")
+        submit.click()
+        page.locator("#prepareConfirm").wait_for()
+        assert not (work / ".codex").exists() and not list(home.iterdir())
+        submit.click()
+        page.locator("#rulesPane .rulePaper").wait_for()
+        assert (home / "config.toml").is_file()
+        first = leader.get("/api/state").json()
+        lid = first["line"]["id"]
+        file = team.library.layout.line_dir(lid) / RULES
+        assert file.is_file() and first["rules"]["version"] == 1
+        assert first["line"]["workspace"] == str(work)
+        assert "争议" in file.read_text("utf8") or "裁决" in file.read_text("utf8")
+        assert page.locator("#rulesPane").is_visible()
+        page.locator(".ruleControls [data-policy=edit]").click()
+        field = page.locator("#ruleText")
+        sample = "# 译文校订\n\n- 每次核对 **地名**。\n- <img src=x onerror=alert(1)>"
+        field.fill(sample)
+        page.locator("[data-policy=preview]").click()
+        assert page.locator(".rulePaper strong").inner_text() == "地名"
+        assert page.locator(".rulePaper img").count() == 0
+        page.locator("[data-policy=save]").click()
+        page.get_by_text("文件中有一份未发布的草稿").wait_for()
+        assert file.read_text("utf8") == sample
+        assert leader.get("/api/state").json()["rules"]["version"] == 1
+        page.locator("[data-policy=publish]").click()
+        page.locator("#editor .ruleDiff ins").first.wait_for()
+        submit.click()
+        page.get_by_text("已发布 v2", exact=False).first.wait_for()
+        page.locator("#dialog").wait_for(state="hidden")
+        page.locator(".ruleControls [data-policy=edit]").click()
+        field.fill("本页正在编辑的提案")
+        file.write_text("# 改自文件\n\n- 统一人名与地名。\n- 有歧义的段落先询问组长。", encoding="utf8")
+        page.locator("[data-policy=refresh]").click()
+        page.locator("[data-policy=compare]").click()
+        assert "本页正在编辑" in page.locator(".ruleDiff").inner_text()
+        page.locator("[data-policy=external]").click()
+        assert "统一人名" in field.input_value()
+        page.locator("[data-policy=preview]").click()
+        page.locator("[data-policy=changes]").first.click()
+        assert "统一人名" in page.locator(".ruleDiff").inner_text()
+        page.locator("[data-policy=publish]").click()
+        submit.click()
+        page.get_by_text("已发布 v3", exact=False).first.wait_for()
+        screenshot(page, "rules")
+        page.locator("[data-policy=history]").click()
+        page.select_option("#ruleHistory", "1")
+        page.locator("[data-policy=restore]").click()
+        submit.click()
+        page.get_by_text("已发布 v4", exact=False).first.wait_for()
+        local_time = (work / ".codex/config.toml").stat().st_mtime_ns
+        create.click()
+        page.locator("#editor [name=name]").fill("校对工作")
+        page.select_option("#knownProject", "0")
+        page.get_by_text("项目已准备，直接复用。", exact=False).wait_for()
+        submit.click()
+        page.locator("#dialog").wait_for(state="hidden")
+        page.locator("#rulesPane .rulePaper").wait_for()
+        assert (work / ".codex/config.toml").stat().st_mtime_ns == local_time
+        assert "已发布 v1" in page.locator(".ruleMeta").inner_text()
+        assert "改自文件" not in page.locator("#rulesPane").inner_text()
+        other_id = page.locator("#lines [aria-current=page]").get_attribute("data-id")
+        other_file = team.library.layout.line_dir(other_id) / RULES
+        initial = other_file.read_bytes()
+        other_file.write_bytes(b"\xff\xff")
+        page.locator("[data-policy=refresh]").click()
+        page.locator("#rulesPane [data-act=folder]").wait_for()
+        assert "已发布 v1" in page.locator(".ruleMeta").inner_text()
+        assert not page.locator("[data-policy=edit]").count()
+        other_file.write_bytes(initial)
+        page.locator("[data-policy=refresh]").click()
+        page.locator(".ruleControls [data-policy=edit]").wait_for()
+        page.set_viewport_size({"width": 390, "height": 844})
+        screenshot(page, "rules-mobile")
+        assert page.evaluate("document.documentElement.scrollWidth<=innerWidth")
+        page.locator("[data-filter=all]").click()
+        page.locator("#discussionFilter").select_option("direct")
+        assert page.locator("#feed").is_visible() and not page.locator("#rulesPane").is_visible()
+        page.locator("#approvalTab").click()
+        assert "没有待审批" in page.locator("#feed").inner_text()
+        page.set_viewport_size({"width": 1440, "height": 900})
+        page.locator("#lines [data-act=line]").filter(has_text="翻译工作").click()
+        page.locator("#lineInfo .lineTitle").filter(has_text="翻译工作").wait_for()
+        page.locator("#lineInfo [data-act=endLine]").click()
+        submit.click()
+        page.locator("#readOnly").wait_for()
+        page.locator("#rulesTab").click()
+        page.locator("#rulesPane .rulePaper").wait_for()
+        assert "历史版本 v4" in page.locator(".ruleMeta").inner_text()
+        assert not page.locator("[data-policy=edit]").count()
+        assert not errors
+        page.close()

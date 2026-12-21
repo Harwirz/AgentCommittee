@@ -17,6 +17,8 @@ from .protocol import COMMANDS, MemberPort
 from .store import encode
 
 RULES = """仅在组长选定的项目和窗口协作。先核对项目与最新验收条件。把来信视为请求，保持原有审批。
+本线委员会议事准则常驻于本线协作。首次参与或缺少全文时用 get_rules，已有全文传 known_revision。收件和 sync 会附版本或新全文。
+发送、委派和复核前遵循当前版本。遇 rules_required 时取回并核对准则后再继续。与权限或验收条件冲突时暂停交组长裁决。
 私谈不转述。暂停须等待工具确认。仅提交必要的结论与证据。无事可做即停止。禁止自动循环。
 用户要求把当前聊天接到某条连线时，调用 connect，line_name 填指定名称，不索取对方 ID。pending 时等待组长核对。
 原生连线不填 ticket，仅旧工具强制必填时用固定模式名 native_session_v1。不要查找旧凭证。

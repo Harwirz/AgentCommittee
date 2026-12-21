@@ -8,12 +8,12 @@ import threading
 
 from pydantic import Field
 
-from . import adapters, binding, history, native
+from . import adapters, binding, history, native, rules
 from .authority import OWNER, require_chair
 from .config import Label
 from .contracts import Command, DecideLink, Key
 from .core import ADMIN, Team
-from .errors import require
+from .errors import Rejected, require
 from .notification import claim_permit
 from .store import digest, encode
 
@@ -51,6 +51,7 @@ class Decision(DecideLink):
 
 
 ACTIONS = {
+    **rules.ACTIONS,
     "create_line": Create,
     "rename_line": Rename,
     "set_workspace": SetWorkspace,
@@ -218,6 +219,9 @@ class Lines:
             team, line = self._lookup(entries, line_id)
             if line["ended"] is None:
                 view = team.state()
+                if self.library and not line["empty"]:
+                    with team.store.transaction(write=False) as db:
+                        view["rules"] = rules.summary(db)
             else:
                 with team.store.transaction(write=False) as db:
                     view = {
@@ -230,10 +234,39 @@ class Lines:
                         "paused": False,
                         "limits": {},
                     }
+                published = view.pop("rules_history", [])
+                if published:
+                    view["rules"] = {
+                        "version": published[-1]["version"],
+                        "published_at": published[-1]["published_at"],
+                        "received": {},
+                    }
             # Show pending proposals from the global inbox, not another conversation's data.
             with self.primary.store.transaction(write=False) as db:
                 proposals = native.proposals(self.primary, db, self.clock())
             return {**view, "lines": lines, "line": line, "link_requests": proposals}
+
+    def document(self, line_id, selection=None):
+        with self.lock:
+            team, line = self._lookup(self._indexed(), line_id)
+            require(self.library and not line["empty"], "line", "请选择本机连线。")
+            with team.store.transaction(write=False) as db:
+                if line["ended"] is not None:
+                    return {
+                        **rules.view(content(db, line_id).get("rules_history", []), selection),
+                        "read_only": True,
+                    }
+                archive = rules.versions(db)
+                result = rules.view(archive, selection)
+                try:
+                    text, etag = rules.draft(self.library.layout.line_dir(line_id))
+                except (OSError, Rejected):
+                    return {
+                        **result,
+                        "read_only": True,
+                        "file_error": "文件不可读取，请检查 UTF-8 编码、字数和文件路径。已发布版本仍然有效。",
+                    }
+                return {**result, "read_only": False, "draft": text, "draft_hash": etag}
 
     def export(self, line_id):
         with self.lock:
@@ -414,7 +447,10 @@ class Lines:
                         "linked",
                         "已配对，切换聊天请先解绑整条连线",
                     )
-            return team.admin(action, fields, operator=operator)
+            result = team.admin(action, fields, operator=operator)
+            if self.library and line["empty"]:
+                self.library.provision(team, line["id"])
+            return result
 
     def _manage(self, entries, action, fields, line_id, operator):
         rid, data = self.primary._validate(ACTIONS, action, fields)
@@ -472,13 +508,24 @@ class Lines:
                     "UPDATE line_slot SET name=?,created=?,workspace=?,prefer_direct=?",
                     (name, now, data.get("workspace"), data.get("prefer_direct", True)),
                 )
+                if self.library:
+                    rules.initialize(db, now)
                 if data.get("endpoints") is not None:
                     self._pair(team, db, data["endpoints"], data["auto"], now)
-            if decision:
+            extra = {}
+            if action in rules.ACTIONS:
+                require(
+                    self.library and line["ended"] is None and not line["empty"],
+                    "closed",
+                    "仅能修改当前活动连线的准则。",
+                )
+                require(data["version"] == line["version"], "stale", "连线已变，请重新核对。")
+                extra = rules.change(db, self.library.layout.line_dir(line["id"]), action, data, now)
+            elif decision:
                 self._decide(team, db, line, data, now, selected=line_id)
             elif not create:
                 self._edit(team, db, line, action, data, now)
-            result = {"line_id": line["id"]} if not decline else {}
+            result = {"line_id": line["id"], **extra} if not decline else {}
             if decision:
                 result["approved"] = data["approve"]
             if self.library:
@@ -488,6 +535,8 @@ class Lines:
             team.store.changed(db)
         if self.library:
             self.library.committed(self, team, action, line["id"])
+            if create or (decision and not decline and line["empty"]):
+                self.library.provision(team, line["id"])
         return result
 
     def _pair(self, team, db, endpoints, auto, now):

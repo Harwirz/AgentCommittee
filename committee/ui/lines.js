@@ -89,6 +89,7 @@ export function renderLines(s){
   info.innerHTML=line.empty?'':`<div class="sideHeading"><h2>连线信息</h2>${mini('lineMenu','管理当前连线','more',line.id)}</div>
     <div class="lineTitle">${esc(line.name)}${mini('renameLine','重命名','edit',line.id)}</div>
     <small>${tally(line)}</small>
+      ${s.library&&!closed&&line.bound.length<s.members.length?button('copyJoin','复制接入指令','copy','','small copyJoin'):''}
     ${closed?`<div class="pastMembers">${s.members.map(m=>pretty(m.agent_id)).join('  /  ')}</div>
     <div class="datePair"><span>${line.source==='line'?'创建时间':'首条记录'}</span>${date(line.created)}</div>
     <div class="datePair"><span>${line.source==='line'?'解绑时间':'末条记录'}</span>${date(line.ended)}</div>
