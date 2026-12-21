@@ -7,9 +7,9 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
-from .adapters import uuid_address as conversation
-from .errors import Rejected, require
-from .protocol import Identity as Identity
+from committee.adapters import uuid_address as conversation
+from committee.errors import Rejected, require
+from committee.protocol import Identity as Identity
 
 
 def is_codex(path: Path):

@@ -7,8 +7,10 @@ from types import SimpleNamespace
 import httpx
 import pytest
 
-from committee import board_setup, launcher, management, panel, welcome
+from committee import launcher
+from committee.clients import board_setup
 from committee.config import Settings
+from committee.console import management, panel, welcome
 from committee.errors import Rejected
 from tests.test_lifecycle import free_port, running
 

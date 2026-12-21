@@ -12,7 +12,7 @@ from uuid import uuid4
 import httpx
 import pytest
 
-from committee import sidecar
+from committee.clients import sidecar
 from committee.config import Settings
 from committee.core import Team
 from committee.errors import Rejected
@@ -197,7 +197,12 @@ def test_encrypted_windows_handoff_uses_no_admin_token_in_sidecar(tmp_path, monk
         )
         with pytest.raises(RuntimeError, match="覆盖"):
             sidecar.arm(config, "antigravity")
-        monkeypatch.setattr(sidecar, "key", lambda *_: pytest.fail("sidecar must not load admin key"))
+        monkeypatch.setattr(
+            "committee.launcher.key", lambda *_: pytest.fail("sidecar must not load admin key")
+        )
+        monkeypatch.setattr(
+            sidecar, "storage_key", lambda *_: pytest.fail("sidecar must not load the binding key")
+        )
         monkeypatch.setattr(
             sidecar.shutil, "which", lambda _: os.path.join(str(tmp_path), "fixture.exe")
         )

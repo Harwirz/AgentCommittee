@@ -79,9 +79,12 @@ def remember(db, principal, request_id, payload, operation):
 
 
 class Store:
-    def __init__(self, path: Path, settings: Settings, clock=time.time):
+    def __init__(self, path: Path, settings: Settings, clock=time.time, *, existing=False):
         self.path = path
         self.clock = clock
+        if existing:
+            require(path.is_file(), "storage", "找不到连线记录。")
+            return
         path.parent.mkdir(parents=True, exist_ok=True)
         migrations = sorted(Path(__file__).with_name("schema").glob("*.sql"))
         with self.transaction() as db:

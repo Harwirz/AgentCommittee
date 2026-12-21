@@ -6,7 +6,8 @@ from uuid import uuid4
 
 import pytest
 
-from committee import bridge, desktop, native, wake
+from committee import native, wake
+from committee.clients import bridge, desktop
 from committee.config import Settings
 from committee.core import Team
 from committee.errors import Rejected

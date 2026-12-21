@@ -14,9 +14,10 @@ from uuid import uuid4
 
 import httpx
 
-from committee import __version__, desktop
+from committee import __version__, launcher
+from committee.clients import desktop
+from committee.clients.plugin_catalog import PLUGIN_VERSION
 from committee.config import Settings
-from committee.plugin_catalog import PLUGIN_VERSION
 from scripts.release import ROOT
 
 NAME = f"AgentCommittee-{__version__}"
@@ -95,6 +96,7 @@ def check(archive, scratch):
         assert b"acl_" not in proc.stdout + proc.stderr and b"acb_" not in proc.stdout + proc.stderr
         return proc.stdout.decode("utf8")
 
+    assert "launcher-ready" in run(app, "--launcher-check")
     assert "登记" in run(app, "setup", text="0\n")
     if cli:
         assert "已登记" in run(cmd, "/d", "/c", "Connect.cmd", text="1\nY\n")
@@ -202,7 +204,7 @@ def check(archive, scratch):
                 assert "check_wake" in names and not {"codex_checkpoint", "set_turn_mode"} & names
                 client.headers.update(
                     {
-                        "Authorization": "Bearer " + (data / "leader.key").read_text().strip(),
+                        "Authorization": "Bearer " + launcher.key(data),
                         "X-Committee": "1",
                     }
                 )

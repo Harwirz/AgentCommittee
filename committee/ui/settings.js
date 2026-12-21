@@ -41,11 +41,14 @@ export function projectPicker(s,optional=false){
 function direct(s, state){
   if(!s.personal) return '<p>请选择默认本机服务来登记直达。</p>';
   const n=state.members.find(m=>m.adapter==='codex')?.native;
+  const editable=state.library&&!state.line.empty&&state.line.ended==null;
   return `<section class="pref"><h3>当前连线</h3>
+    ${editable?`<small>${esc(state.line.name)} · ${esc(state.line.workspace||'未指定本地项目')}</small>`:''}
     <p>${!n?'Codex 尚未连接，可提前准备项目。':!n.auto?'自动唤醒已暂停':n.turn_mode==='queue'?'仅排队':n.turn_active?'直达优先 · 本轮已接入':'直达优先 · 本轮未接入，当前走队列'}</p>
     </section>
     <section class="pref"><h3>已登记的本地项目</h3>
       ${s.projects.map(({project,ready},i)=>`<div class="projectEntry"><span>${esc(project)}<small>${ready?'配置已核实':'需要检查配置'}</small></span>
+      ${editable&&ready&&project!==state.line.workspace?`<button type="button" class="small" data-op="use" data-project="${i}">关联本线</button>`:''}
       <button type="button" class="small" data-op="disable" data-project="${i}">撤销</button></div>`).join('')||'<small>尚未登记</small>'}</section>
     <section class="pref"><h3>准备 Codex 项目</h3>
       <p>建议开聊前设置一次，同项目的其他连线可以复用。只对你确认的原聊天推送消息编号。</p>
@@ -66,7 +69,7 @@ export async function confirmChange(api,params,done){
   },['remove','disable','stop','revoke'].includes(params.operation)?'danger':'primary');
 }
 
-export async function openSettings(api,state,tab,toast) {
+export async function openSettings(api,state,tab,toast,send) {
   tab=tab||'service';
   const id=crypto.randomUUID();
   panel('设置',`<p id="loadingSettings" data-load="${id}">正在检查本机设置…</p>`);
@@ -83,7 +86,13 @@ export async function openSettings(api,state,tab,toast) {
     $('formError').textContent='';
     try{
       const operation=btn.dataset.op;
-      if(operation in nav) return await openSettings(api,state,operation,toast);
+      if(operation in nav) return await openSettings(api,state,operation,toast,send);
+      if(operation==='use') {
+        await send('set_workspace',{line_id:state.line.id,version:state.line.version,
+          workspace:s.projects[Number(btn.dataset.project)].project});
+        $('dialog').close();
+        return;
+      }
       if(operation==='logout'){document.querySelector('#toolbar [data-act=logout]').click();return;}
       if(operation==='choose') {
         const res=await api('settings/choose',{});

@@ -8,9 +8,9 @@ import subprocess
 import threading
 from dataclasses import dataclass
 
-from . import __version__, native
-from .adapters import uuid_address
-from .errors import Rejected
+from committee import __version__, native
+from committee.adapters import uuid_address
+from committee.errors import Rejected
 
 
 def _exchange(process, target):

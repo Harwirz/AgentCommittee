@@ -148,7 +148,7 @@ def _reset(db, now):
         db.execute(f"DELETE FROM {table}")
     db.execute(
         """UPDATE line_slot SET id='L-'||lower(hex(randomblob(12))),name=NULL,
-        created=?,version=1,legacy=0,detached=0""",
+        created=?,version=1,legacy=0,detached=0,workspace=NULL,prefer_direct=1""",
         (now,),
     )
     require(not db.execute("PRAGMA foreign_key_check").fetchone(), "schema", "历史记录完整性检查失败")

@@ -86,6 +86,7 @@ def configure(team, db, now, action, data):
             "UPDATE native_links SET during_turn=? WHERE agent_id=?",
             (data["mode"] == "direct", name),
         )
+        db.execute("UPDATE line_slot SET prefer_direct=?", (data["mode"] == "direct",))
         return {"agent_id": name, "turn_mode": data["mode"]}
     if action == "set_wake":
         require(previous, "link", "请先指定原聊天")
@@ -128,8 +129,8 @@ def configure(team, db, now, action, data):
     )
     db.execute(
         """INSERT INTO native_links(agent_id,binding_id,generation,target_hash,sealed_target,
-            linked_at,synced_epoch,after_position,auto)
-            SELECT ?,?,?,?,?,?,?,queue_head,? FROM project""",
+            linked_at,synced_epoch,after_position,auto,during_turn)
+            SELECT ?,?,?,?,?,?,?,queue_head,?,prefer_direct FROM project,line_slot""",
         (
             name,
             row["binding_id"],

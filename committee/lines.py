@@ -22,6 +22,8 @@ class Create(Command):
     name: Label
     endpoints: dict[Key, Label] | None = None
     auto: bool = True
+    workspace: str | None = Field(default=None, max_length=2048)
+    prefer_direct: bool = True
 
 
 class Change(Command):
@@ -30,6 +32,10 @@ class Change(Command):
 
 class Rename(Change):
     name: Label
+
+
+class SetWorkspace(Change):
+    workspace: str | None = Field(max_length=2048)
 
 
 class Archive(Change):
@@ -47,6 +53,7 @@ class Decision(DecideLink):
 ACTIONS = {
     "create_line": Create,
     "rename_line": Rename,
+    "set_workspace": SetWorkspace,
     "archive_line": Archive,
     "end_line": Confirm,
     "delete_line": Confirm,
@@ -86,6 +93,8 @@ def current(db):
         "linked": [s[0] for s in db.execute("SELECT agent_id FROM native_links")],
         "empty": not used,
         "detached": bool(slot["detached"]),
+        "workspace": slot["workspace"],
+        "prefer_direct": bool(slot["prefer_direct"]),
     }
 
 
@@ -123,6 +132,11 @@ class Lines:
         path = primary.store.path
         self.folder = path.with_name(path.name + ".lines")
         self.lock = threading.RLock()
+        self.library = primary.library
+        if self.library:
+            self.teams = self.library.load()
+            self._check_owners()
+            return
         self.teams = (primary,)
         history.migrate(primary)
         if self.folder.exists():
@@ -165,12 +179,19 @@ class Lines:
                 for line in (current(db), *histories(db)):
                     require(line["id"] not in entries, "line", "连线编号冲突")
                     entries[line["id"]] = (team, line)
+        if self.library:
+            entries.update(self.library.retired)
         return entries
 
     def _new(self, entries):
         for team, line in entries.values():
             if line["empty"]:
                 return team, line
+        if self.library:
+            team = self.library.create()
+            self.teams = (*self.teams, team)
+            with team.store.transaction(write=False) as db:
+                return team, current(db)
         self._safe_folder()
         self.folder.mkdir(exist_ok=True)
         file = self.folder / (secrets.token_hex(12) + ".sqlite3")
@@ -223,15 +244,18 @@ class Lines:
             return {
                 "format": "committee.line.v1",
                 "project_id": self.settings.project_id,
-                "line": line,
+                "line": {k: v for k, v in line.items() if k != "workspace"},
                 "exported": self.clock(),
                 **record,
             }
 
     def revision(self):
-        return sum(team.store.revision() for team in self.teams)
+        total = sum(team.store.revision() for team in self.teams)
+        return f"{self.primary.store.revision()}-{total}" if self.library else total
 
     def maintain(self):
+        if self.library:
+            self.primary.maintain()
         for team in self.teams:
             team.maintain()
 
@@ -397,7 +421,7 @@ class Lines:
         now = self.clock()
         require_chair(operator, project=self.settings.project_id, action=action, task=None, now=now)
         fingerprint = digest(encode([action, line_id, data]))
-        for slot in self.teams:
+        for slot in (self.primary,) if self.library else self.teams:
             with slot.store.transaction(write=False) as db:
                 retry = db.execute("SELECT * FROM line_receipts WHERE request_id=?", (rid,)).fetchone()
             if retry:
@@ -406,6 +430,11 @@ class Lines:
 
         decision = action == "decide_link"
         decline = decision and not data["approve"]
+        if data.get("workspace") is not None:
+            from .storage.layout import local_folder
+
+            require(self.library, "project", "只有本机服务可以记录项目。")
+            data["workspace"] = str(local_folder(data["workspace"]))
         create = action == "create_line" or (decision and not decline and line_id == "new")
         if create:
             require(line_id in (None, "new"), "choice", "新连线不能覆盖已有连线")
@@ -427,6 +456,8 @@ class Lines:
             require(decision or line_id, "line", "请选择连线")
             team, line = self._lookup(entries, None if decline else line_id)
         with team.store.transaction() as db:
+            if self.library:
+                self.library.attach(db)
             if create:
                 name = data.get("name")
                 if not name:
@@ -437,7 +468,10 @@ class Lines:
                     while name in used:
                         name = f"{base} ({suffix})"
                         suffix += 1
-                db.execute("UPDATE line_slot SET name=?,created=?", (name, now))
+                db.execute(
+                    "UPDATE line_slot SET name=?,created=?,workspace=?,prefer_direct=?",
+                    (name, now, data.get("workspace"), data.get("prefer_direct", True)),
+                )
                 if data.get("endpoints") is not None:
                     self._pair(team, db, data["endpoints"], data["auto"], now)
             if decision:
@@ -447,9 +481,14 @@ class Lines:
             result = {"line_id": line["id"]} if not decline else {}
             if decision:
                 result["approved"] = data["approve"]
-            db.execute("INSERT INTO line_receipts VALUES(?,?,?)", (rid, fingerprint, encode(result)))
+            if self.library:
+                self.library.update(db, action, line["id"])
+            receipt_table = "directory.line_receipts" if self.library else "line_receipts"
+            db.execute(f"INSERT INTO {receipt_table} VALUES(?,?,?)", (rid, fingerprint, encode(result)))
             team.store.changed(db)
-            return result
+        if self.library:
+            self.library.committed(self, team, action, line["id"])
+        return result
 
     def _pair(self, team, db, endpoints, auto, now):
         require(len(endpoints) == 2, "choice", "请填写两端原聊天 ID，或留空后用插件配对")
@@ -468,7 +507,8 @@ class Lines:
         if team is self.primary:
             table = "main.link_requests"
         else:
-            db.execute("ATTACH DATABASE ? AS directory", (str(self.primary.store.path),))
+            if not self.library:
+                db.execute("ATTACH DATABASE ? AS directory", (str(self.primary.store.path),))
             table = "directory.link_requests"
         row = db.execute(
             f"SELECT * FROM {table} WHERE id=? AND expires>?", (data["proposal"], now)
@@ -501,7 +541,11 @@ class Lines:
                     }
                 ]
             elif "line_id" not in targets[0]:
-                require(team is self.primary, "stale", "请重新发起连线")
+                require(
+                    team is self.primary or self.library and team._secret == self.primary._secret,
+                    "stale",
+                    "请重新发起连线",
+                )
             elif targets[0]["line_id"]:
                 require(targets[0]["line_id"] == line["id"], "stale", "原连线已变，请重新发起")
             else:
@@ -525,7 +569,10 @@ class Lines:
         line_id = line["id"]
         if action in ("delete_line", "end_line"):
             require(data["confirm"] == line_id, "confirm", "请再次确认所选连线")
-        if action == "rename_line":
+        if action == "set_workspace":
+            require(line["ended"] is None, "closed", "不能修改已结束连线的项目。")
+            db.execute("UPDATE line_slot SET workspace=?,version=version+1", (data["workspace"],))
+        elif action == "rename_line":
             table = "line_slot" if line["ended"] is None else "line_history"
             db.execute(
                 f"UPDATE {table} SET name=?,version=version+1 WHERE id=?", (data["name"], line_id)

@@ -17,10 +17,10 @@ from uuid import UUID
 
 import httpx
 
-from .errors import require
-from .launcher import admin_client, data_dir, key
-from .notification import Permit, sign
-from .store import digest, encode
+from committee.errors import require
+from committee.launcher import admin_client, data_dir, storage_key
+from committee.notification import Permit, sign
+from committee.store import digest, encode
 
 
 def prepare(state, agent, conversation, message_id, secret):
@@ -120,7 +120,22 @@ def arm(settings, agent):
     print(agent, "待收消息编号", ", ".join(ids))
     mid = ids[0] if len(ids) == 1 else input("输入要通知的一个完整消息编号 > ").strip()
     target = getpass("粘贴已验证的原窗口会话 UUID（输入隐藏）> ").strip()
-    packet = prepare(state, agent, target, mid, key(data_dir(settings)).encode())
+    from contextlib import closing
+
+    from committee.storage.layout import managed
+    from committee.storage.library import derive
+    from committee.storage.upgrade import readonly
+
+    directory = data_dir(settings)
+    master = storage_key(directory).encode()
+    if layout := managed(directory):
+        with closing(readonly(layout.index)) as db:
+            row = db.execute(
+                "SELECT seed FROM line_index WHERE id=? AND ended IS NULL", (state["line"]["id"],)
+            ).fetchone()
+            require(row, "line", "连线已变，请重新核对。")
+            master = derive(master, row[0])
+    packet = prepare(state, agent, target, mid, master)
     if (
         input(f"确认第 {packet['permit']['generation']} 代原聊天空闲，只通知 {mid}？输入 Y > ")
         .strip()

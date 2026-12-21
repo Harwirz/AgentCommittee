@@ -34,7 +34,7 @@ def serve(
         options = (settings or Settings()).model_copy(update={"port": sock.getsockname()[1]})
         team = Team(path, options, clock=clock)
         token = admin_token or "acl_" + secrets.token_urlsafe(32)
-        from committee.panel import Panel
+        from committee.console.panel import Panel
 
         panel = Panel(path.parent, options.port) if management else None
         app = make_app(

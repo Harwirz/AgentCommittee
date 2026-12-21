@@ -21,7 +21,15 @@ TOOLS = COMMON_TOOLS | TASK_TOOLS
 
 
 class Team:
-    def __init__(self, path: Path, settings: Settings, *, clock=time.time, secret: bytes | None = None):
+    def __init__(
+        self,
+        path: Path,
+        settings: Settings,
+        *,
+        clock=time.time,
+        secret: bytes | None = None,
+        recover=True,
+    ):
         self.settings = settings
         self.clock = clock
         self.service_id = secrets.token_hex(4)
@@ -30,6 +38,9 @@ class Team:
         # Ephemeral native subscription owners. Changes take place under the
         # same write transaction as dispatch. Nothing to restore after a crash.
         self.receivers = {}
+        self.library = None
+        if not recover:
+            return
         with self.store.transaction() as db:
             if mail.recover(db):
                 self.store.changed(db)

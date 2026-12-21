@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "agent-committee"
-version = "0.7.0"
+version = "0.8.0"
 description = "Local, explicit team collaboration for user-selected native sessions"
 requires-python = ">=3.10"
 dependencies = [
@@ -25,7 +25,7 @@ dependencies = [
 dev = ["pytest==9.2.0", "ruff==0.17.7", "playwright==1.66.0"]
 
 [tool.setuptools]
-packages = ["committee"]
+packages = ["committee", "committee.storage", "committee.clients", "committee.console"]
 
 [tool.setuptools.package-data]
 committee = ["schema/*.sql", "ui/*.html", "ui/*.css", "ui/*.js", "ui/*.svg"]

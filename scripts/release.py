@@ -7,7 +7,8 @@ import tempfile
 import zipfile
 from pathlib import Path
 
-from committee import __version__, board_setup
+from committee import __version__
+from committee.clients import board_setup
 from committee.demo import build
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -31,6 +32,9 @@ FILES = (
     "Sidecar.cmd",
     "Test.cmd",
     "committee/*.py",
+    "committee/storage/*.py",
+    "committee/console/*.py",
+    "committee/clients/*.py",
     "committee/schema/*.sql",
     "committee/ui/*.html",
     "committee/ui/*.css",
@@ -59,6 +63,7 @@ FILES = (
     "plugins/antigravity/skills/committee-open/SKILL.md",
     "scripts/lock.py",
     "scripts/recheck.py",
+    "scripts/rehearse.py",
     "scripts/release.py",
     "tests/*.py",
     "lab/.agents/mcp_config.json",
@@ -71,6 +76,7 @@ FILES = (
     "examples/antigravity/sidecar.json.example",
     "docs/compatibility.md",
     "docs/roadmap.md",
+    "docs/storage.md",
     "docs/native.md",
     "docs/operations.md",
     "docs/test-report.md",

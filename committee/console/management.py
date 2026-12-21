@@ -1,10 +1,9 @@
 """Explicitly confirmed local administration. None of these actions is a member tool."""
 
 import asyncio
-import ctypes
 import json
+import os
 import secrets
-import stat
 import subprocess
 import sys
 import time
@@ -15,11 +14,13 @@ import httpx
 from fastapi import Request
 from fastapi.responses import JSONResponse
 
-from . import __version__, board_setup, launcher, setup_windows
-from .config import Settings
-from .errors import Rejected, require
-from .panel import origin
-from .plugin_catalog import PLUGIN_VERSION, Catalog
+from committee import __version__, launcher
+from committee.clients import board_setup, setup_windows
+from committee.clients.plugin_catalog import PLUGIN_VERSION, Catalog
+from committee.config import Settings
+from committee.console.panel import origin
+from committee.errors import Rejected, require
+from committee.storage.layout import config_file, local_folder
 
 PROMPTS = {
     "install": "登记 Codex 本地插件和 Antigravity 插件，在 Antigravity 启用本机通知组件。两端可能需要重新载入插件。",
@@ -30,43 +31,6 @@ PROMPTS = {
     "revoke": "使所有浏览器授权失效。包括本页在内，下次打开都需重新用组长密钥登录。",
     "stop": "停止本机服务。未完成的收发将暂停，原生聊天保持可用。再次运行 Agent Committee 即可启动。",
 }
-
-
-def local_folder(name):
-    require(
-        type(name) is str
-        and 0 < len(name) <= 2048
-        and not name.startswith(("\\", "//"))
-        and not any(c in name for c in "\0\r\n"),
-        "project",
-        "请选择本机的项目文件夹。",
-    )
-    folder = Path(name)
-    if sys.platform == "win32":
-        require(
-            folder.is_absolute()
-            and len(folder.drive) == 2
-            and ":" not in name[2:]
-            and ctypes.windll.kernel32.GetDriveTypeW(folder.anchor) == 3,
-            "project",
-            "仅支持本机固定磁盘上的绝对路径。",
-        )
-    require(
-        folder.is_absolute() and ".." not in folder.parts and folder.parent != folder,
-        "project",
-        "请选择本地项目子目录。",
-    )
-    for path in [*reversed(folder.parents), folder, folder / ".codex", folder / ".codex/config.toml"]:
-        if path.exists() or path.is_symlink():
-            info = path.lstat()
-            require(
-                not (getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT)
-                and not path.is_symlink(),
-                "path",
-                "请选择实际的本地目录，不能使用链接或重定向目录。",
-            )
-    require(folder.is_dir() and folder != Path.home(), "project", "找不到本地项目文件夹。")
-    return folder.resolve(strict=True)
 
 
 def choose():
@@ -83,7 +47,7 @@ def choose():
 
 def plugin_status(root, config, data):
     result = {
-        "registered": (data / setup_windows.STATE).is_file(),
+        "registered": config_file(data, setup_windows.STATE).is_file(),
         "codex": None,
         "antigravity": None,
         "available": PLUGIN_VERSION,
@@ -112,7 +76,7 @@ class Administration:
         self.root = (
             Path(sys.executable).resolve().parents[1]
             if self.portable
-            else Path(__file__).resolve().parents[1]
+            else Path(__file__).resolve().parents[2]
         )
         self.config = Path.home() / ".gemini/config"
         self.personal = lines.settings == Settings() and sys.platform == "win32"
@@ -128,6 +92,29 @@ class Administration:
                 ok = False
             items.append(dict(project=name, ready=ok))
         return items
+
+    def open_line(self, params, *, rules=False):
+        from committee.storage.layout import RULES, checked
+
+        lib = self.lines.library
+        require(
+            lib and sys.platform == "win32" and set(params) == {"line_id", "request_id"},
+            "line",
+            "请选择本机连线。",
+        )
+        with self.lines.lock:
+            lid = params["line_id"]
+            folder = lib.layout.line_dir(lid)
+            _, line = self.lines._lookup(self.lines._indexed(), lid)
+            require(not line["empty"] and folder.is_dir(), "line", "连线目录不存在。")
+            if rules:
+                path = checked(folder, folder / RULES)
+                require(line["ended"] is None and path.is_file(), "rules", "本线没有可编辑的准则文件。")
+                editor = Path(os.environ["SYSTEMROOT"]) / "System32/notepad.exe"
+                subprocess.Popen([str(editor), str(path)], cwd=folder)
+            else:
+                os.startfile(folder)
+            return {"opened": True}
 
     def inflight(self):
         count = 0
@@ -176,6 +163,10 @@ class Administration:
             params["project"] = str(folder)
             board_setup.configure(self.data, folder, operation == "enable", preview=True)
             note = str(folder) + "\n" + note
+            if operation == "disable" and getattr(self.lines, "library", None):
+                affected = self.lines.library.dependencies(str(folder))
+                note += "\n关联的活动连线（" + str(len(affected)) + "）" + ("、".join(affected) or "无")
+                note += "。未选项目的旧连线也可能使用这个目录。"
         if operation in {"remove", "stop", "upgrade", "port"}:
             count = self.inflight()
             if count:
@@ -209,6 +200,10 @@ class Administration:
         require(isinstance(params, dict), "invalid", "需要设置参数。", 422)
         async with self.lock:
             require(not token or self.access.authorized(token), "unauthorized", "请重新登录。", 401)
+            if action in {"folder", "document"}:
+                return await anyio.to_thread.run_sync(
+                    lambda: self.open_line(params, rules=action == "document")
+                )
             if action == "choose":
                 require(self.personal and not params, "project", "无法选择本机项目。")
                 return await anyio.to_thread.run_sync(choose)

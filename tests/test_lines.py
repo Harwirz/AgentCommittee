@@ -6,8 +6,9 @@ from uuid import uuid4
 
 import pytest
 
-from committee import bridge, wake
+from committee import wake
 from committee.authority import Principal
+from committee.clients import bridge
 from committee.config import Settings
 from committee.core import Team
 from committee.errors import Rejected
@@ -388,7 +389,7 @@ def test_single_use_proofs_are_scoped_to_line_even_with_same_request_id(tmp_path
 
 
 def test_mcp_over_loopback_two_pairs_and_spoofed_destination(tmp_path, monkeypatch):
-    from committee import desktop
+    from committee.clients import desktop
 
     with serve(tmp_path / "four.db") as (_, client):
 

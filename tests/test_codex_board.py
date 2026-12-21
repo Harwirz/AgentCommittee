@@ -9,8 +9,9 @@ from uuid import uuid4
 
 import pytest
 
-from committee import codex_board as board
-from committee import codex_route, desktop, wake
+from committee import wake
+from committee.clients import codex_board as board
+from committee.clients import codex_route, desktop
 from committee.config import Settings
 from committee.core import Team
 from committee.errors import Rejected

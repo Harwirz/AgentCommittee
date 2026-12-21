@@ -1,8 +1,10 @@
-# Agent Committee · 0.7.0
+# Agent Committee · 0.8.0
 
 在 Windows 上连接你指定的 **Codex 桌面聊天** 和 **Antigravity App 聊天**。每条连线各自保留讨论、任务和回执。多对聊天可并行工作，同一原聊天一次只参加一条连线。你是唯一组长，随时可以接管或恢复。成员标识用 `codex`、`antigravity`，不推断所用模型。
 
 [打开连线控制台](http://127.0.0.1:8765/) · [原生验证记录](docs/compatibility.md) · [验收报告](docs/test-report.md)
+
+升级前先停止旧版服务。首次启动会为旧库建立独立备份，分离每条连线的数据并核对原绑定。可在「更多 → 打开连线目录」查看。详见[数据位置与回退](docs/storage.md)。
 
 ## 第一次使用
 

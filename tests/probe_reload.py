@@ -7,7 +7,7 @@ import time
 from pathlib import Path
 from unittest.mock import patch
 
-from committee import board_setup, codex_board
+from committee.clients import board_setup, codex_board
 from tests import probe_codex as probe
 from tests.support import serve
 

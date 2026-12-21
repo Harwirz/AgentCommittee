@@ -12,15 +12,16 @@ from mcp.server.transport_security import RequestBodyLimitMiddleware
 from starlette.datastructures import Headers
 from starlette.routing import Route
 
-from . import codex_board
+from committee.clients import codex_board
+from committee.console.browser import BrowserAccess
+from committee.console.panel import origin as local_origin
+
 from .authority import OWNER
-from .browser import BrowserAccess
 from .contracts import StopService, parse
 from .core import Team
 from .errors import Rejected, require
 from .lines import Lines
 from .mcp import transport
-from .panel import origin as local_origin
 
 ASSETS = Path(__file__).with_name("ui")
 
@@ -168,7 +169,7 @@ def make_app(
         driver.teams = lambda: lines.teams
     access = BrowserAccess(team, admin)
     dispatch = anyio.Event()
-    board = codex_board.Board(lines, admin, stopping)
+    board = codex_board.Board(lines, team._secret.decode("ascii") if lines.library else admin, stopping)
 
     def on_delivery(status):
         board.notify()
@@ -280,7 +281,11 @@ def make_app(
     @api.get("/api/state")
     def state(line_id: str | None = None):
         try:
-            return {**overview(lines, channels(), line_id), "management": panel is not None}
+            return {
+                **overview(lines, channels(), line_id),
+                "management": panel is not None,
+                "library": bool(lines.library),
+            }
         except Rejected as exc:
             return JSONResponse(exc.public(), exc.status)
 
@@ -345,7 +350,7 @@ def make_app(
         return StreamingResponse(stream(), media_type="text/event-stream")
 
     if panel:
-        from .management import Administration
+        from committee.console.management import Administration
 
         @api.get("/instance")
         def instance(challenge: str = ""):

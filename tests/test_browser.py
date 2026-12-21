@@ -114,7 +114,7 @@ def test_codex_binding_and_live_reachability_are_separate(browser, tmp_path):
 
 
 def test_codex_direct_and_live_receipt(browser, tmp_path, monkeypatch):
-    from committee import desktop
+    from committee.clients import desktop
     from tests.test_codex_board import subscribe
     from tests.test_native import call, link
 
@@ -616,7 +616,7 @@ def test_remember_browser_after_exit_and_service_restart(browser, tmp_path):
 def test_browser_release_sends_one_number_and_shows_the_original_chat_receipt(
     browser, tmp_path, monkeypatch
 ):
-    from committee import bridge, codex_route, desktop
+    from committee.clients import bridge, codex_route, desktop
     from committee.config import Settings
     from tests.test_native import call, link
 
@@ -745,7 +745,7 @@ def test_message_approval_queue_and_history(browser, tmp_path):
 def test_new_chats_choose_line_by_name_without_exchanging_ids(browser, tmp_path, monkeypatch):
     from uuid import uuid4
 
-    from committee import desktop
+    from committee.clients import desktop
 
     with serve(tmp_path / "named.db") as (team, client):
         page, errors = login(browser, team, client)
@@ -828,7 +828,7 @@ def test_new_chats_choose_line_by_name_without_exchanging_ids(browser, tmp_path,
 def test_approve_link_enable_stop_and_manual_address(browser, tmp_path):
     from uuid import uuid4
 
-    from committee.desktop import Identity
+    from committee.clients.desktop import Identity
 
     with serve(tmp_path / "direct.db") as (team, leader):
         page, errors = login(browser, team, leader)
@@ -1121,7 +1121,8 @@ def test_direct_pair_ui_simultaneous_discussions_and_mobile(browser, tmp_path):
 
 
 def test_preferences_and_direct_preview(browser, tmp_path, monkeypatch):
-    from committee import launcher, management
+    from committee import launcher
+    from committee.console import management
 
     home = tmp_path / "home"
     home.mkdir()

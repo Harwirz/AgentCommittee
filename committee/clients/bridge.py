@@ -16,9 +16,10 @@ import httpx
 from cryptography.exceptions import InvalidTag
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
-from . import codex_route, desktop, wake
-from .errors import Rejected, require
-from .store import digest, encode
+from committee import wake
+from committee.clients import codex_route, desktop
+from committee.errors import Rejected, require
+from committee.store import digest, encode
 
 
 def _write(path, data):
@@ -261,10 +262,11 @@ def run(settings, directory, *, stop=lambda: False, delivery=send_number):
         "sidecar",
         "只在官方 Antigravity Sidecar 内使用",
     )
-    from .launcher import start_if_registered
-    from .setup_windows import STATE
+    from committee.clients.setup_windows import STATE
+    from committee.launcher import start_if_registered
+    from committee.storage.layout import config_file
 
-    registration = directory / STATE
+    registration = config_file(directory, STATE)
     managed = registration.is_file()
     if managed:
         start_if_registered(settings, directory)

@@ -5,8 +5,8 @@ import os
 import subprocess
 from pathlib import Path
 
-from . import desktop
-from .errors import Rejected, require
+from committee.clients import desktop
+from committee.errors import Rejected, require
 
 NAME = "committee-local"
 PLUGIN = "agent-committee@" + NAME

@@ -10,10 +10,10 @@ from pathlib import Path
 
 import httpx
 
-from . import __version__, launcher
-from .config import Settings
-from .errors import Rejected, require
-from .panel import bound, identify, origin
+from committee import __version__, launcher
+from committee.config import Settings
+from committee.console.panel import bound, identify, origin
+from committee.errors import Rejected, require
 
 
 def locate(settings):
@@ -77,7 +77,7 @@ def shortcut(folder=None):
     root = (
         Path(sys.executable).resolve().parents[1]
         if getattr(sys, "frozen", False)
-        else Path(__file__).resolve().parents[1]
+        else Path(__file__).resolve().parents[2]
     )
     target = root / "AgentCommittee.cmd"
     require(target.is_file(), "shortcut", "启动文件缺失，请检查安装目录。")
@@ -205,11 +205,38 @@ def window(root, settings, *, opener=webbrowser.open):
             )
         except Rejected as exc:
             reason = str(exc)
-        status.set(reason + f" 通信端口 {settings.port}。数据目录 {directory}")
+        status.set(reason + f" 通信端口 {settings.port}。数据目录 {directory.parent}")
 
     def show_folder():
         directory.mkdir(parents=True, exist_ok=True)
-        os.startfile(directory)
+        os.startfile(directory.parent)
+
+    def maintenance(reset):
+        from tkinter import messagebox
+
+        from committee.storage.layout import Layout
+        from committee.storage.upgrade import Upgrade
+
+        layout = Layout(directory)
+        with launcher.instance_lock(directory):
+            require(layout.active, "offline", "请完成首次启动后再维护数据。")
+            if reset:
+                if messagebox.askokcancel(
+                    "重置组长密钥",
+                    "旧密钥和所有浏览器登录失效。保留连线、历史和直达设置。",
+                    parent=root,
+                    default="cancel",
+                ):
+                    layout.reset()
+                    status.set("已重置。重新打开控制台并复制新密钥。")
+            elif messagebox.askokcancel(
+                "回退升级",
+                "仅在没有新记录或配置变化时恢复旧版入口。完成后请运行旧版，切勿直接重开新版。",
+                parent=root,
+                default="cancel",
+            ):
+                Upgrade(layout, settings).rollback()
+                status.set("已恢复升级前入口。请关闭启动器，改用旧版。")
 
     primary = button(actions, "打开控制台", open_console)
     copy_button = button(actions, "复制组长密钥", copy)
@@ -217,6 +244,10 @@ def window(root, settings, *, opener=webbrowser.open):
     button(actions, "创建桌面快捷方式", lambda: status.set("已创建 " + shortcut().name))
     button(tools, "打开数据目录", show_folder)
     button(tools, "查看诊断", diagnostics)
+    maintenance_menu = tk.Menu(root, tearoff=False)
+    maintenance_menu.add_command(label="重置组长密钥…", command=guard(lambda: maintenance(True)))
+    maintenance_menu.add_command(label="回退到升级前…", command=guard(lambda: maintenance(False)))
+    ttk.Menubutton(tools, text="离线维护", menu=maintenance_menu).pack(side="left")
     return guard(open_console)
 
 
@@ -226,3 +257,16 @@ def run():
     root = tk.Tk()
     root.after(50, window(root, Settings()))
     root.mainloop()
+
+
+def check():
+    import tkinter as tk
+
+    root = tk.Tk()
+    root.withdraw()
+    try:
+        window(root, Settings(), opener=lambda _: False)
+        root.update_idletasks()
+        print("launcher-ready")
+    finally:
+        root.destroy()

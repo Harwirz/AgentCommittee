@@ -8,7 +8,9 @@ from mcp.server.lowlevel import Server
 from mcp.server.streamable_http_manager import StreamableHTTPSessionManager
 from mcp.server.transport_security import TransportSecuritySettings
 
-from . import __version__, codex_route, desktop, monitor, native
+from committee import __version__, monitor, native
+from committee.clients import codex_route, desktop
+
 from .core import TOOLS, Team
 from .errors import Rejected
 from .protocol import COMMANDS, MemberPort

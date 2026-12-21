@@ -11,6 +11,8 @@ from pathlib import Path
 
 import httpx
 
+from .storage.layout import Layout, config_file, managed
+
 
 def data_dir(settings):
     base = Path(os.environ.get("LOCALAPPDATA", Path.home() / ".local" / "share"))
@@ -19,10 +21,15 @@ def data_dir(settings):
 
 def start_if_registered(settings, directory):
     """Once per opted-in Sidecar launch. Never restart a service the user just stopped."""
-    from .config import Settings
-    from .setup_windows import STATE
+    from committee.clients.setup_windows import STATE
 
-    if settings != Settings() or directory != data_dir(settings) or not (directory / STATE).is_file():
+    from .config import Settings
+
+    if (
+        settings != Settings()
+        or directory != data_dir(settings)
+        or not config_file(directory, STATE).is_file()
+    ):
         return None
     with socket.socket() as probe:
         try:
@@ -55,6 +62,9 @@ def spawn(command, *, capture=False):
 
 
 def key(directory: Path, *, create=False):
+    layout = managed(directory)
+    if layout:
+        return layout.key("leader")
     path = directory / "leader.key"
     if create and not path.exists():
         directory.mkdir(parents=True, exist_ok=True)
@@ -65,6 +75,11 @@ def key(directory: Path, *, create=False):
     if not secret.startswith("acl_") or len(secret) != 47:
         raise ValueError("无效的组长凭据文件")
     return secret
+
+
+def storage_key(directory, *, create=False):
+    layout = managed(directory)
+    return layout.key("storage") if layout else key(directory, create=create)
 
 
 @contextmanager
@@ -82,8 +97,9 @@ def instance_lock(directory):
 def serve(settings, team=None):
     import uvicorn
 
+    from committee.console.panel import Panel
+
     from .core import Team
-    from .panel import Panel
     from .web import make_app
 
     # Claim both resources before recovery can alter live deliveries.
@@ -92,16 +108,25 @@ def serve(settings, team=None):
         if sys.platform == "win32":
             sock.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
         sock.bind(("127.0.0.1", settings.port))
-        admin = key(directory, create=True)
         driver = None
         panel = None
         if team is None:
-            panel = Panel(directory, settings.port)
-            team = Team(directory / "team.sqlite3", settings, secret=admin.encode())
             if sys.platform == "win32":
-                from .bridge import Driver
+                from .storage.upgrade import Upgrade
+
+                layout = Layout(directory)
+                team = Upgrade(layout, settings).open()
+                panel = Panel(layout.config, settings.port)
+            else:
+                panel = Panel(directory, settings.port)
+                team = Team(
+                    directory / "team.sqlite3", settings, secret=key(directory, create=True).encode()
+                )
+            if sys.platform == "win32":
+                from committee.clients.bridge import Driver
 
                 driver = Driver(team, directory)
+        admin = key(directory, create=True)
         print(
             f"Agent Committee · {settings.project_id} · {settings.origin} · {team.service_id} · Ctrl+C 停止",
             flush=True,

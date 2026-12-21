@@ -9,7 +9,7 @@ from uuid import uuid4
 
 import pytest
 
-from committee import setup_windows as setup
+from committee.clients import setup_windows as setup
 from committee.errors import Rejected
 from committee.store import digest
 
@@ -105,8 +105,8 @@ def test_plugin_hook_invocation_in_chinese_directory(registration):
 
 
 def test_real_plugin_manager_in_isolated_profile(registration, tmp_path, monkeypatch):
-    from committee import board_setup, desktop
-    from committee.plugin_catalog import PLUGIN, PLUGIN_VERSION, Catalog
+    from committee.clients import board_setup, desktop
+    from committee.clients.plugin_catalog import PLUGIN, PLUGIN_VERSION, Catalog
 
     root, data, config = registration
     cli = desktop.codex_program()
@@ -236,3 +236,25 @@ def test_start_only_for_registered_default_without_running_service(tmp_path, mon
     assert launcher.start_if_registered(Settings(port=8767), directory) is None
     Port.taken = True
     assert launcher.start_if_registered(settings, directory) is None
+
+
+def test_upgrade_retains_legacy_hook_and_reinstall(registration):
+    from committee import launcher
+    from committee.config import Settings
+    from committee.storage.layout import Layout, config_file
+    from committee.storage.upgrade import Upgrade
+
+    root, data, config = registration
+    setup.install(*registration, lab=True, portable=False)
+    entry = (data / "client.cmd").read_bytes()
+    original = launcher.key(data, create=True)
+    upgrade = Upgrade(Layout(data), Settings())
+    upgrade.open()
+    assert launcher.key(data) == original and (data / "client.cmd").read_bytes() == entry
+    assert config_file(data, setup.STATE).parent == upgrade.layout.credentials
+    setup.restore(root, data, config)
+    assert not config_file(data, setup.STATE).exists()
+    setup.install(*registration, lab=True, portable=False)
+    assert config_file(data, setup.STATE).exists() and (data / "client.cmd").read_bytes() == entry
+    setup.restore(*registration)
+    assert upgrade.layout.index.is_file()

@@ -134,11 +134,12 @@ export function approve(s,id,send){
     '确认连线',form=>connect(form.target));
 }
 
-function management(line){
+function management(line,s){
   const closed=line.ended!=null;
   return panel('管理连线',`<div><h3 class="wrapName">${esc(line.name)}</h3><small>${status(line)} · ${tally(line)}</small></div>
     <div class="lineMenu">
     ${button('renameLine','重命名','edit',line.id)}
+      ${s.library?button('folder','打开连线目录','folder',line.id):''}
     ${button('export','导出这条连线','download',line.id)}
     ${closed?button('archiveLine',line.archived?'取消归档':'归档','archive',line.id)+
       button('deleteLine','删除整条历史','trash',line.id,'dangerText'):
@@ -173,7 +174,7 @@ export function lineAction(s,action,id,send,download){
   if(!line||line.empty) throw Error('这条连线已不存在，请重新选择');
   const key={line_id:line.id,version:line.version};
   switch(action){
-    case 'lineMenu': return management(line);
+    case 'lineMenu': return management(line,s);
     case 'renameLine':
       panel('重命名连线',`<label>连线名称<input name="name" maxlength="100" required value="${esc(line.name)}"></label>`,
         '保存',d=>send('rename_line',{...key,name:d.name.trim()}));

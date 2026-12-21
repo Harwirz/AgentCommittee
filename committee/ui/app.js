@@ -288,8 +288,11 @@ async function act(action,id) {
   switch (action) {
     case 'settings': {
       const settings=await import('./settings.js');
-      return settings.openSettings(api,state,id,toast);
+      return settings.openSettings(api,state,id,toast,send);
     }
+    case 'folder': case 'document':
+      await api('settings/'+action,{line_id:id,request_id:crypto.randomUUID()});
+      $('dialog').close(); break;
     case 'line': return selectLine(id);
     case 'connections': switchPanel('left'); $('left').scrollTop=0; break;
     case 'lineMenu': case 'newLine': case 'renameLine': case 'endLine':

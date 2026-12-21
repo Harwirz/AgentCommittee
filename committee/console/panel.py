@@ -10,9 +10,9 @@ from contextlib import contextmanager
 
 import httpx
 
-from . import __version__
-from .bridge import _write
-from .errors import Rejected, require
+from committee import __version__
+from committee.clients.bridge import _write
+from committee.errors import Rejected, require
 
 HOST = "127.0.0.1"
 

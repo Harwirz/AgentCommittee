@@ -10,7 +10,8 @@ from uuid import uuid4
 
 import pytest
 
-from committee import bridge, codex_route, desktop, wake, web
+from committee import wake, web
+from committee.clients import bridge, codex_route, desktop
 from committee.config import Settings
 from committee.core import Team
 from committee.errors import Rejected

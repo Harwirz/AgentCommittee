@@ -47,6 +47,10 @@ def freeze():
     ):
         raise RuntimeError("请先激活 Windows 版 Conda Quantum")
     work = ROOT / "build" / "freeze"
+    if work.resolve() != work or (
+        work.exists() and any(p.resolve() != p or p.is_symlink() for p in work.rglob("*"))
+    ):
+        raise RuntimeError("构建目录存在链接，请先核对。")
     work.mkdir(parents=True, exist_ok=True)
     os.environ["PYINSTALLER_CONFIG_DIR"] = str(work / "cache")
     args = [

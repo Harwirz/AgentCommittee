@@ -23,8 +23,7 @@ BUNDLE = ROOT / "build/freeze/bundle/AgentCommittee"
 def entry(command):
     if command == "open":
         return (
-            '@echo off\r\ncd /d "%~dp0"\r\n'
-            'start "" /min "%~dp0runtime\\AgentCommittee.exe" open\r\n'
+            '@echo off\r\ncd /d "%~dp0"\r\nstart "" /min "%~dp0runtime\\AgentCommittee.exe" open\r\n'
         ).encode("ascii")
     return (
         "@echo off\r\nsetlocal DisableDelayedExpansion\r\nchcp 65001 >nul\r\n"

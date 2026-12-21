@@ -6,12 +6,13 @@ import re
 import sys
 from pathlib import Path
 
-from .bridge import _write
-from .codex_board import PREFIX, stream_token
-from .config import Settings
-from .errors import Rejected, require
-from .launcher import key
-from .setup_windows import _snapshot
+from committee.clients.bridge import _write
+from committee.clients.codex_board import PREFIX, stream_token
+from committee.clients.setup_windows import _snapshot
+from committee.config import Settings
+from committee.errors import Rejected, require
+from committee.launcher import storage_key
+from committee.storage.layout import config_file
 
 if sys.version_info >= (3, 11):
     import tomllib
@@ -43,7 +44,7 @@ def _flags(raw):
 def _user_block(data, *, create):
     # Project config cannot select a remote board URL. Store only the scoped
     # connection settings in user config. Leave its feature flags untouched.
-    token = stream_token(key(data, create=create))
+    token = stream_token(storage_key(data, create=create))
     return (
         START
         + (
@@ -130,7 +131,7 @@ def _apply(plan):
 
 
 def projects(data):
-    saved = _snapshot(data / STATE)
+    saved = _snapshot(config_file(data, STATE))
     if not saved:
         return []
     names = json.loads(saved)["projects"]
@@ -171,7 +172,7 @@ def configure(data, project, enabled, *, preview=False):
     )
     user = home / "config.toml"
     workspace = directory / "config.toml"
-    journal = data / STATE
+    journal = config_file(data, STATE)
     saved = _snapshot(journal)
     before = _snapshot(user)
     old = _snapshot(workspace)

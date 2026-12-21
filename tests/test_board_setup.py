@@ -4,7 +4,7 @@ import json
 
 import pytest
 
-from committee import board_setup as setup
+from committee.clients import board_setup as setup
 from committee.errors import Rejected
 from committee.launcher import key
 

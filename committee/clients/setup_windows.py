@@ -6,10 +6,11 @@ import os
 import sys
 from pathlib import Path
 
-from .bridge import _protect, _write
-from .errors import require
-from .plugin_catalog import Catalog
-from .store import digest, encode
+from committee.clients.bridge import _protect, _write
+from committee.clients.plugin_catalog import Catalog
+from committee.errors import require
+from committee.storage.layout import config_file
+from committee.store import digest, encode
 
 SIDECAR = "agentcommittee-local"
 STATE = "client-setup.dpapi"
@@ -87,7 +88,7 @@ def _sidecar_config(raw, worker=SIDECAR):
 
 def install(root, data, config, *, lab, portable, plugins=False):
     files = _scope(root, data, config)
-    journal = data / STATE
+    journal = config_file(data, STATE)
     require(not journal.exists(), "installed", "已登记过客户端。如需切换安装目录或模式，请先选择撤销。")
     plan = {"client": _registration(root, portable)}
     require(not (lab and plugins), "mode", "请选择一种安装模式")
@@ -205,7 +206,7 @@ def _without_worker(current, old, worker=SIDECAR):
 def _record(root, data, config):
     import win32crypt
 
-    journal = data / STATE
+    journal = config_file(data, STATE)
     require(journal.is_file() and not journal.is_symlink(), "setup", "本机没有此次登记记录")
     record = json.loads(win32crypt.CryptUnprotectData(journal.read_bytes(), None, None, None, 1)[1])
     require(str(root) == record["root"], "root", "请在当初登记的位置执行撤销")
@@ -220,12 +221,12 @@ def _record(root, data, config):
 
 def upgrade(root, data, config, portable):
     """Upgrade owned files only. Keep the original pre-install undo record."""
-    from .board_setup import _apply
+    from committee.clients.board_setup import _apply
 
     record, files = _record(root, data, config)
     require(record.get("plugins"), "setup", "请先登记两端插件。")
     files.update(_plugin_files(config))
-    journal = data / STATE
+    journal = config_file(data, STATE)
     original = _snapshot(journal)
     replacements = {"client": _registration(root, portable)}
     replacements.update(
@@ -246,7 +247,7 @@ def upgrade(root, data, config, portable):
 
 
 def restore(root, data, config):
-    journal = data / STATE
+    journal = config_file(data, STATE)
     record, files = _record(root, data, config)
     plugins = record.get("plugins", False)
     if plugins:
@@ -296,12 +297,12 @@ def restore(root, data, config):
 
 
 def run(data):
-    from . import board_setup
+    from committee.clients import board_setup
 
     require(sys.platform == "win32", "system", "客户端安装器仅用于 Windows")
     portable = bool(getattr(sys, "frozen", False))
     root = (
-        Path(sys.executable).resolve().parents[1] if portable else Path(__file__).resolve().parents[1]
+        Path(sys.executable).resolve().parents[1] if portable else Path(__file__).resolve().parents[2]
     )
     config = Path.home() / ".gemini" / "config"
     print("1. 登记 Codex 和 Antigravity 本地插件（推荐）")
@@ -311,7 +312,7 @@ def run(data):
     print("5. 只升级已安装的 Codex 本地插件，保留连线")
     print("6. 在指定本地项目开启 Codex 原生来信唤醒（实验功能）")
     print("7. 撤销指定项目的原生来信唤醒，保留插件和连线")
-    if (data / board_setup.STATE).exists():
+    if config_file(data, board_setup.STATE).exists():
         print("原生来信单独登记。要完全卸载，请先用 7 撤销已选项目，再用 3。")
     option = input("选择 1 至 7，其他输入不修改 > ").strip()
     if option not in {"1", "2", "3", "4", "5", "6", "7"}:

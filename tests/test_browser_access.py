@@ -6,8 +6,8 @@ import pytest
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import ec, utils
 
-from committee.browser import REMEMBER, SESSION, BrowserAccess
 from committee.config import Settings
+from committee.console.browser import REMEMBER, SESSION, BrowserAccess
 from committee.core import Team
 from committee.errors import Rejected
 from tests.support import serve

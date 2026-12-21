@@ -47,7 +47,7 @@ def main():
         return
     settings = Settings.load(args.config)
     if args.command in {"open", "choose"}:
-        from . import welcome
+        from committee.console import welcome
 
         if args.config:
             parser.error("启动器用于默认本机项目")
@@ -57,14 +57,14 @@ def main():
             welcome.run()
         return
     if args.command == "setup":
-        from . import setup_windows
+        from committee.clients import setup_windows
 
         if args.config:
             parser.error("Windows 安装入口用于默认本机项目")
         setup_windows.run(launcher.data_dir(settings))
         return
     if args.command in ("listen", "hint"):
-        from . import bridge
+        from committee.clients import bridge
 
         operation = bridge.hook if args.command == "hint" else bridge.run
         operation(settings, launcher.data_dir(settings))
@@ -76,7 +76,7 @@ def main():
             lab.finish_review(client, launcher.copy)
         return
     if args.command in ("arm", "disarm", "sidecar"):
-        from . import sidecar
+        from committee.clients import sidecar
 
         sidecar.run(settings, args.command, args.agent or "antigravity")
         return
@@ -107,7 +107,7 @@ def main():
                 print("本项目的浏览器授权均已撤销。")
             return
         if choice in {"10", "11"}:
-            from . import sidecar
+            from committee.clients import sidecar
 
             sidecar.run(settings, "arm" if choice == "10" else "disarm")
             return
@@ -156,7 +156,11 @@ def main():
 
 def run_cli():
     try:
-        if getattr(sys, "frozen", False) and sys.argv[1:] == ["--demo-check"]:
+        if getattr(sys, "frozen", False) and sys.argv[1:] == ["--launcher-check"]:
+            from committee.console import welcome
+
+            welcome.check()
+        elif getattr(sys, "frozen", False) and sys.argv[1:] == ["--demo-check"]:
             from .demo import bundled_check
 
             bundled_check()

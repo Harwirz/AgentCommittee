@@ -13,11 +13,12 @@ import anyio
 from fastapi import Request
 from fastapi.responses import JSONResponse, StreamingResponse
 
-from . import desktop, native, wake
-from .config import Strict
-from .contracts import Key
-from .errors import Rejected, require
-from .store import encode
+from committee import native, wake
+from committee.clients import desktop
+from committee.config import Strict
+from committee.contracts import Key
+from committee.errors import Rejected, require
+from committee.store import encode
 
 PREFIX = "/codex"
 HEARTBEAT = 30

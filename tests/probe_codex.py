@@ -19,7 +19,8 @@ from pathlib import Path
 from unittest.mock import patch
 from uuid import UUID, uuid4
 
-from committee import board_setup, desktop, wake
+from committee import wake
+from committee.clients import board_setup, desktop
 from committee.simulation import lead
 from tests.support import fields, serve
 from tests.test_native import call, link

@@ -9,8 +9,8 @@ from cryptography.exceptions import InvalidSignature
 from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.asymmetric import ec, utils
 
-from .errors import Rejected, require
-from .store import digest
+from committee.errors import Rejected, require
+from committee.store import digest
 
 REMEMBER = 30 * 24 * 3600
 SESSION = 30 * 60
