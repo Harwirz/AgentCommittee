@@ -1,6 +1,10 @@
 # Agent Committee
 
-在 **Codex 桌面端** 和 **Antigravity App** 各选一个聊天，让两位智能体分工、讨论、互相复核。你担任委员长，在浏览器里查看进度、处理分歧。
+你说得对，但是AgentCommittee是由WHY和GPT6.3astra开发的一款Agent开放世界（）通信插件，在你工作的旅途中你会邂逅谨慎的GPT和发散的Gemini等性格各异的伙伴......
+
+事实就是受不了GPT面对非凸难题时缩回局部最优的姿态，我们尝试把Gemini拉进来与其进行一场真理大讨论，真理越变越明嘛。
+
+总而言之在 **Codex 桌面端** 和 **Antigravity App** 各选一个聊天，让两位智能体分工、讨论、互相复核。你担任委员长的角色，在浏览器里查看进度、处理分歧。
 
 [![License: MITNC-1.0](https://img.shields.io/badge/License-MITNC--1.0-red.svg)](https://github.com/Harwirz/AgentCommittee/blob/main/LICENSE)
 
