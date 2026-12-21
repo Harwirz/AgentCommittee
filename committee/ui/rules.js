@@ -74,7 +74,7 @@ function draw(c){
   pane.innerHTML=`<div class="ruleInner">
     <div class="ruleTop"><div><h2>委员会议事准则</h2>
     <div class="ruleMeta">${current?`${c.state.line.ended==null?'已发布':'历史版本'} v${current.version} · ${date(current.published_at)}`:'未记录版本'}</div></div>
-    <div class="prefActions">${doc.file_error?`<button type="button" data-act="folder" data-id="${esc(c.id)}" class="small">打开目录</button>`:canEdit?`<button type="button" data-act="document" data-id="${esc(c.id)}" class="small">打开文件</button>`:''}${op('refresh','刷新')}</div></div>
+    <div class="prefActions">${canEdit||doc.file_error?`<button type="button" data-act="folder" data-id="${esc(c.id)}" class="small">打开文件夹</button>`:''}${op('refresh','刷新')}</div></div>
     <div id="currentRecipients">${syncStatus(c)}</div>
     ${canEdit?'<p class="ruleNote">仅用于本线协作。取得表示已向原聊天返回准则，执行情况仍需复核。</p>':''}
     ${doc.file_error?`<p class="warning">${esc(doc.file_error)}</p>`:''}

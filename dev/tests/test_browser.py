@@ -1207,6 +1207,12 @@ def test_create_reuse_rules_diff_and_readonly_history(browser, tmp_path, monkeyp
         assert first["line"]["workspace"] == str(work)
         assert "争议" in file.read_text("utf8") or "裁决" in file.read_text("utf8")
         assert page.locator("#rulesPane").is_visible()
+        opened = []
+        monkeypatch.setattr(os, "startfile", opened.append)
+        folder = page.locator("#rulesPane").get_by_role("button", name="打开文件夹", exact=True)
+        with page.expect_response("**/api/settings/folder") as response:
+            folder.click()
+        assert response.value.ok and opened == [file.parent]
         page.locator(".ruleControls [data-policy=edit]").click()
         field = page.locator("#ruleText")
         sample = "# 译文校订\n\n- 每次核对 **地名**。\n- <img src=x onerror=alert(1)>"
@@ -1259,7 +1265,10 @@ def test_create_reuse_rules_diff_and_readonly_history(browser, tmp_path, monkeyp
         initial = other_file.read_bytes()
         other_file.write_bytes(b"\xff\xff")
         page.locator("[data-policy=refresh]").click()
-        page.locator("#rulesPane [data-act=folder]").wait_for()
+        page.locator("#rulesPane .warning").wait_for()
+        with page.expect_response("**/api/settings/folder") as response:
+            folder.click()
+        assert response.value.ok and opened == [file.parent, other_file.parent]
         assert "已发布 v1" in page.locator(".ruleMeta").inner_text()
         assert not page.locator("[data-policy=edit]").count()
         other_file.write_bytes(initial)
