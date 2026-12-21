@@ -91,8 +91,12 @@ def test_plugin_allowlist_and_source_snapshot():
     assert b"EXERCISE.md" not in files["committee/ui/forms.js"]
     assert b"EXERCISE.md" in files["dev/exercises/controls.js"]
     shipped = release.inputs(release.PLUGINS)
-    for host in ("codex", "antigravity"):
-        assert shipped[f"plugins/{host}/assets/logo.svg"] == files["committee/ui/mark.svg"]
+    mark = files["committee/ui/mark.svg"]
+    assert shipped["plugins/antigravity/assets/logo.svg"] == mark
+    # Codex needs explicit dimensions for the original 40-unit artwork.
+    assert shipped["plugins/codex/assets/logo.svg"] == mark.replace(
+        b"viewBox=", b'width="80" height="80" viewBox=', 1
+    )
     assert {name for name in shipped if name.endswith(".cmd")} == {
         "plugins/antigravity/scripts/notify.cmd"
     }
