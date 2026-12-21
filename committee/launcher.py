@@ -16,7 +16,22 @@ from .storage.layout import Layout, config_file, managed
 
 def data_dir(settings):
     base = Path(os.environ.get("LOCALAPPDATA", Path.home() / ".local" / "share"))
-    return base / "AgentCommittee" / settings.project_id
+    root = base / "AgentCommittee"
+    # The protocol ID is part of existing bindings. Only the folder name changes.
+    if settings.project_id == "demo":
+        main = root / "main"
+        if (root / "projects/main/ready.json").is_file():
+            return main
+        # Never silently start an empty account on a machine still using the old layout.
+        if (root / "demo").exists() or (root / "projects/demo").exists():
+            return root / "demo"
+        return main
+    if settings.project_id == "simulation" and all(m.adapter == "mock" for m in settings.members):
+        from .config import EXERCISES
+
+        if EXERCISES:
+            return EXERCISES.parent / "work/exercises/simulation"
+    return root / settings.project_id
 
 
 def start_if_registered(settings, directory):

@@ -84,7 +84,7 @@ def check(archive, scratch):
     app = folder / "runtime/AgentCommittee.exe"
     user, env, cli = temporary_profile(scratch)
     local = user / "Local" / "AgentCommittee"
-    data = local / "demo"
+    data = local / "main"
     cmd = str(Path(env["SYSTEMROOT"]) / "System32/cmd.exe")
 
     def run(*args, text="", cwd=folder):

@@ -1,14 +1,16 @@
 @echo off
-setlocal
-if not exist "%LOCALAPPDATA%\AgentCommittee\demo\client.cmd" goto missing
+setlocal DisableDelayedExpansion
+set "account=%LOCALAPPDATA%\AgentCommittee\main"
+if not exist "%account%\client.cmd" set "account=%LOCALAPPDATA%\AgentCommittee\demo"
+if not exist "%account%\client.cmd" goto missing
 if /I "%~1"=="listen" goto listen
 if /I "%~1"=="hint" goto hint
 exit /b 1
 :listen
-"%LOCALAPPDATA%\AgentCommittee\demo\client.cmd" listen
+"%account%\client.cmd" listen
 :hint
-if not exist "%LOCALAPPDATA%\AgentCommittee\demo\hint-*.json" goto missing
-"%LOCALAPPDATA%\AgentCommittee\demo\client.cmd" hint
+if not exist "%account%\hint-*.json" goto missing
+"%account%\client.cmd" hint
 :missing
 if /I "%~1"=="hint" echo {}
 exit /b 0

@@ -13,7 +13,7 @@ Agent Committee  v{version}  ·  Windows x64
 
 数据与维护
 在启动器点「打开数据目录」。个人数据位于 %LOCALAPPDATA%\AgentCommittee，升级时保留整个目录。
-projects 存放连线记录、议事准则和成果。config 保存设置，credentials 保存本机凭据，backups 保存升级备份，logs 保存运行记录。
+projects\main\lines 存放连线记录、议事准则和成果。main 保存运行入口与通知。config 保存设置，credentials 保存本机凭据，backups 保存升级备份，logs 保存运行记录。
 共享时只发送原始压缩包和校验文件。请勿分享个人数据、聊天记录或密钥。
 
 plugins 和 runtime 均为运行必需，请保留相对位置。第三方许可见 runtime\licenses。

@@ -102,8 +102,32 @@ def test_copy_resume_stable_identity_and_no_double_import(tmp_path, monkeypatch,
     assert call(lines, d, "connect")["status"] == "linked"
     assert (layout.legacy / "leader.key").read_bytes() == GUARD
     assert len(Lines(up.open()).state()["lines"]) == 3
-    assert all(peer.target not in (layout.root / "logs/demo.jsonl").read_text() for peer in peers)
+    assert all(peer.target not in (layout.root / "logs/main.jsonl").read_text() for peer in peers)
     assert b"private-archive-example-93ka" not in (layout.line_dir(x) / "records.sqlite3").read_bytes()
+
+
+def test_main_folder_retains_original_project_and_binding(tmp_path, monkeypatch):
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path))
+    root = tmp_path / "AgentCommittee"
+    settings = Settings()
+    assert launcher.data_dir(settings) == root / "main"
+    legacy = root / "demo"
+    legacy.mkdir(parents=True)
+    assert launcher.data_dir(settings) == legacy
+    up = Upgrade(Layout(legacy), settings)
+    lines = Lines(up.open())
+    line, sender, other = pair(lines, "跨目录")
+    call(lines, sender, "get_rules")
+    mid = call(lines, sender, "send_message", to="antigravity", body="keep")["message_id"]
+    key = launcher.key(legacy)
+    for parent in (root, root / "projects", root / "credentials", root / "backups"):
+        (parent / "demo").rename(parent / "main")
+    data = launcher.data_dir(settings)
+    assert data == root / "main" and launcher.key(data) == key
+    restored = Lines(Upgrade(Layout(data), settings).open())
+    assert call(restored, other, "connect")["status"] == "linked"
+    assert restored.state(line)["messages"][0]["id"] == mid
+    assert not legacy.exists()
 
 
 def test_durable_live_history_edits_and_confirmed_deletion(tmp_path, monkeypatch):

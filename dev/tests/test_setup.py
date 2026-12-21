@@ -75,8 +75,10 @@ def test_setup_rejects_conflicts_before_touching_any_config(registration):
     assert paths["settings"].read_bytes() == original["settings"]
 
 
-def test_plugin_hook_invocation_in_chinese_directory(registration):
-    root, data, config = registration
+@pytest.mark.parametrize("account", ["demo", "main"])
+def test_plugin_hook_invocation_in_chinese_directory(registration, account):
+    root, old, config = registration
+    data = old.with_name(account)
     setup.install(root, data, config, lab=False, portable=False)
     event_id = str(uuid4())
     event = {
@@ -101,7 +103,7 @@ def test_plugin_hook_invocation_in_chinese_directory(registration):
     assert b"M-abcdefabcdef" in result.stdout
     assert json.loads(result.stdout)["injectSteps"]
     assert not marker.exists()
-    setup.restore(*registration)
+    setup.restore(root, data, config)
 
 
 def test_real_plugin_manager_in_isolated_profile(registration, tmp_path, monkeypatch):

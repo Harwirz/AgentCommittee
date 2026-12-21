@@ -8,19 +8,20 @@
 
 ## 文件归属
 
-默认位置为 `%LOCALAPPDATA%\AgentCommittee`。目录按当前 Windows 账户区分。默认服务项目 ID 沿用 `demo`，离线模拟与它隔离。
+默认位置为 `%LOCALAPPDATA%\AgentCommittee`。目录按当前 Windows 账户区分。默认数据目录名为 `main`。原生绑定和浏览器登录沿用内部项目编号 `demo`。仍在旧目录的安装会沿用旧位置，避免启动空账户。请勿单独改名或复制某一个目录。
 
 | 位置 | 内容 |
 |---|---|
-| `config\demo` | 控制台端口和 Codex 项目登记记录 |
-| `credentials\demo` | 登录、存储和安装恢复凭证，使用 Windows 当前账户的 DPAPI 保护 |
+| `config\main` | 控制台端口和 Codex 项目登记记录 |
+| `credentials\main` | 登录、存储和安装恢复凭证，使用 Windows 当前账户的 DPAPI 保护 |
 | `logs` | 迁移和维护的事件类型、时间与计数。没有会话 ID、消息或密钥 |
-| `backups\demo\<批次>\previous` | 升级前一致副本、受保护的原凭据、登记文件与校验清单 |
-| `projects\demo\index.sqlite3` | 连线索引、旧库保护所需的来源标识、浏览器公钥、配对申请和操作回执 |
-| `projects\demo\lines\L-…\records.sqlite3` | 单条活动连线的记录，或单条只读历史 |
-| `projects\demo\lines\L-…\委员会议事准则.md` | 可编辑的草稿文件。各次发布、取回和消息对应的版本在该线数据库中。见[准则手册](rules.md) |
-| `projects\demo\lines\L-…\artifacts` | 本线主动保存的成果。不会扫描项目目录或自动导入私聊 |
-| `demo` | 兼容旧通知入口的 `client.cmd`、临时通知、老服务锁、升级前的只读来源文件。旧 `leader.key` 变成版本提示，旧程序不能继续打开同一份数据 |
+| `backups\main\<批次>\previous` | 升级前一致副本、受保护的原凭据、登记文件与校验清单 |
+| `projects\main\index.sqlite3` | 连线索引、旧库保护所需的来源标识、浏览器公钥、配对申请和操作回执 |
+| `projects\main\lines\L-…\records.sqlite3` | 单条活动连线的记录，或单条只读历史 |
+| `projects\main\lines\L-…\委员会议事准则.md` | 可编辑的草稿文件。各次发布、取回和消息对应的版本在该线数据库中。见[准则手册](rules.md) |
+| `projects\main\lines\L-…\artifacts` | 本线主动保存的成果。不会扫描项目目录或自动导入私聊 |
+| `main` | 通知入口、临时通知、服务锁和旧版保护标记 |
+| `archive` | 按批次保留旧版本和开发测试资料，服务不会从这里加载连线 |
 
 双端安装材料在 `plugins/codex` 和 `plugins/antigravity`。各自登记后由宿主加载，不往插件目录写团队历史。宿主提供的 `PLUGIN_DATA` 不作为共用服务目录。参见 [Codex 插件规范](https://developers.openai.com/plugins/build/plugins)和 [Antigravity 插件规范](https://antigravity.google/docs/build-plugins/)。不要复制个人配置或运行数据到插件包。
 
