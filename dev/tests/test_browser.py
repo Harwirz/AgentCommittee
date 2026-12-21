@@ -462,6 +462,8 @@ def test_resume_acked_work_without_copying_private_text(browser, tmp_path):
         pending.click()
         assert page.locator("#room").inner_text() == "DO-NOT-COPY-TITLE"
         page.locator("#members [data-act=entry][data-id=codex]").click()
+        # The source-only exercise controls load on the first request.
+        page.locator("#editor [name=root]").wait_for(state="visible")
         assert "没有新消息" in page.locator("#editor").inner_text()
         page.locator("#editor [name=root]").select_option(roots[1])
         page.locator("#editor [name=lab]").check()
