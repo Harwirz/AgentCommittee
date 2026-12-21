@@ -11,6 +11,7 @@ from dev.tools import archive_index, package, portable, prepare_lab, release
 from dev.tools.paths import ROOT, local
 
 REVISION = "1234567" * 5 + "12345"
+PROJECT_LICENSE = (ROOT / "LICENSE").read_bytes()
 
 
 def test_normalize_sources_but_preserve_original_evidence():
@@ -85,6 +86,8 @@ def test_plugin_allowlist_and_source_snapshot():
     files = release.inputs()
     release.check_documentation(files)
     assert release.history()[1]
+    assert b"LicenseRef-MITNC-1.0" in files["LICENSE"]
+    portable.validate("LICENSE", files["LICENSE"])
     for name in files:
         assert not name.startswith(("lab/", "dev/work/", "dev/archive/", "release/"))
     assert b"agent_message_board" not in files["dev/lab/.codex/config.toml"]
@@ -129,9 +132,11 @@ def test_archive_is_repeatable_and_stays_inside_root(tmp_path):
         local(tmp_path / "inside/../outside", tmp_path / "inside")
 
 
-def candidate(folder, version=__version__):
+def candidate(folder, version=__version__, *, project_license=PROJECT_LICENSE):
     folder.mkdir(parents=True)
     files = dict.fromkeys(release.PLUGINS, b"plugin")
+    if version == __version__ and project_license is not None:
+        files["LICENSE"] = project_license
     files.update(
         {
             "AgentCommittee.exe": b"synthetic entry",
@@ -151,6 +156,14 @@ def candidate(folder, version=__version__):
     (folder / "SHA256SUMS.txt").write_text(f"{checksum}  {archive.name}", encoding="ascii")
     (folder / "README.md").write_text(f"v{version}\n{checksum}\n{REVISION}", encoding="ascii")
     return folder
+
+
+@pytest.mark.parametrize("content", [None, b"incorrect license"])
+def test_reject_missing_or_replaced_project_license(tmp_path, content):
+    stage = candidate(tmp_path / "dev/work/candidate-invalid", project_license=content)
+    with pytest.raises(ValueError, match="目录结构|项目许可证"):
+        package.promote(stage, REVISION, root=tmp_path)
+    assert not (tmp_path / "release").exists()
 
 
 def test_first_publication_then_refuse_same_version(tmp_path):
@@ -186,14 +199,14 @@ def test_protect_existing_release(tmp_path, change):
 
 
 def test_preserve_previous_version_by_actual_date(tmp_path):
-    old = candidate(tmp_path / "release", "0.0.1")
+    old = candidate(tmp_path / "release", "1.2.1")
     stage = candidate(tmp_path / "dev/work/candidate-next")
     original = release.digest(next(old.glob("*.zip")))
     target = package.promote(stage, REVISION, root=tmp_path)
     assert package.verify(target) == __version__
-    [previous] = (tmp_path / "dev/archive/releases").glob("????-??-??/v0.0.1")
+    [previous] = (tmp_path / "dev/archive/releases").glob("????-??-??/v1.2.1")
     assert release.digest(next(previous.glob("*.zip"))) == original
-    assert package.verify(previous) == "0.0.1"
+    assert package.verify(previous) == "1.2.1"
 
 
 def test_restore_previous_on_interrupted_directory_switch(tmp_path, monkeypatch):

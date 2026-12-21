@@ -36,7 +36,11 @@ def verify(folder: Path, *, revision=None):
         raise ValueError("发行说明、压缩包和校验文件不一致。")
     if revision and (version != __version__ or revision not in notes):
         raise ValueError("发行区和待发布提交不一致。")
-    if {p.name for p in local(root, folder).iterdir()} != portable.TOP:
+    expected_top = portable.TOP
+    # Historical releases predate the project license and must be archived byte-for-byte.
+    if tuple(map(int, version.split("."))) < (1, 2, 2):
+        expected_top = expected_top - {"LICENSE"}
+    if {p.name for p in local(root, folder).iterdir()} != expected_top:
         raise ValueError("程序目录结构异常。")
     files = {}
     for path in root.rglob("*"):
@@ -68,6 +72,8 @@ def verify(folder: Path, *, revision=None):
     if revision:
         if not set(release.PLUGINS) <= included:
             raise ValueError("插件不完整。")
+        if (root / "LICENSE").read_bytes() != release.inputs(("LICENSE",))["LICENSE"]:
+            raise ValueError("便携包的项目许可证与源码不一致。")
         if revision not in (root / "README.txt").read_text(encoding="utf-8-sig"):
             raise ValueError("安装包与发行说明记录的源码提交不同。")
     print("Verified distribution", version, len(files), "files", sha, flush=True)

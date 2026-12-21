@@ -12,7 +12,7 @@ from dev.tools.release import PLUGINS, archive, canonical, check_content, digest
 NAME = "AgentCommittee"
 ZIP = f"{NAME}-{__version__}-windows-x64.zip"
 BUNDLE = FREEZE / "bundle" / NAME
-TOP = {"AgentCommittee.exe", "README.txt", "plugins", "runtime"}
+TOP = {"AgentCommittee.exe", "LICENSE", "README.txt", "plugins", "runtime"}
 OMIT_RUNTIME = re.compile(r"(^|/)(?:benchmarks|samples|examples|tests?)/|/tcltest-[^/]+\.tm$", re.I)
 
 
@@ -48,7 +48,7 @@ def notices():
 
 def validate(name, content):
     check_content(name, content)
-    if name in ("AgentCommittee.exe", "runtime/AgentCommittee.exe", "README.txt", *PLUGINS):
+    if name in ("AgentCommittee.exe", "runtime/AgentCommittee.exe", "LICENSE", "README.txt", *PLUGINS):
         return
     if re.fullmatch(r"runtime/licenses/[\w.+-]+\.txt", name):
         return
@@ -65,7 +65,7 @@ def validate(name, content):
 
 
 def assembled(revision):
-    selected = inputs(PLUGINS)
+    selected = inputs((*PLUGINS, "LICENSE"))
     selected.update(notices())
     selected["AgentCommittee.exe"] = local(FREEZE / "AgentCommittee.exe").read_bytes()
     readme = (ROOT / "dev/windows/README.txt").read_text(encoding="utf8")
@@ -131,7 +131,7 @@ Windows x64 · {day} · 本地构建 · 未签名
 - 源码提交 `{revision}`
 - 压缩包大小 {package.stat().st_size:,} 字节
 - SHA-256 `{sha}`
-- [使用说明](AgentCommittee/README.txt) · [第三方许可](AgentCommittee/runtime/licenses/)
+- [使用说明](AgentCommittee/README.txt) · [项目许可](AgentCommittee/LICENSE) · [第三方许可](AgentCommittee/runtime/licenses/)
 
 个人数据保留在原 Windows 账户下，不随压缩包分发。校验值用于检查文件完整性，未包含发布者签名。
 """,

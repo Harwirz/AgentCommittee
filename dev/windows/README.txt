@@ -17,5 +17,6 @@ Agent Committee  v{version}  ·  Windows x64
 projects\main\lines 存放连线记录、议事准则和成果。main 保存运行入口与通知。config 保存设置，credentials 保存本机凭据，backups 保存升级备份，logs 保存运行记录。
 共享时只发送原始压缩包和校验文件。请勿分享个人数据、聊天记录或密钥。
 
-plugins 和 runtime 均为运行必需，请保留相对位置。第三方许可见 runtime\licenses。
+plugins 和 runtime 均为运行必需，请保留相对位置。
+本项目采用 MIT + NO CLAUDE License（MITNC-1.0），完整条款见本目录的 LICENSE。第三方许可见 runtime\licenses。
 来源提交 {revision}

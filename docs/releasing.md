@@ -39,7 +39,7 @@ git tag -a "v$version" -m "Agent Committee $version" -m "Windows x64 SHA-256 $pr
 | 路径 | 用途 |
 | --- | --- |
 | `release/README.md` | 当前版本、变更、提交、大小、校验值与打开方式 |
-| `release/AgentCommittee/` | 可直接打开的 Windows 产品。安装后请保留完整目录 |
+| `release/AgentCommittee/` | 可直接打开的 Windows 产品。项目许可见 `LICENSE`，第三方许可见 `runtime/licenses/`。请保留完整目录 |
 | `release/AgentCommittee-版本号-windows-x64.zip` | 对外提供的原始压缩包 |
 | `release/SHA256SUMS.txt` | 用 `Get-FileHash` 比对原始 ZIP |
 | `dev/work/packages/` | 开发者源码快照与校验值，含测试和历史验证资料 |
@@ -51,8 +51,8 @@ SHA-256 用于核对内容。当前 Windows 程序未做代码签名，构建过
 
 产品使用 `%LOCALAPPDATA%\AgentCommittee`。构建、解压和试验不迁移真实数据。正式切换前等收发完成，按[运行手册](operations.md)停服，保留旧版本与账户数据。已登记的客户端和快捷方式会引用原位置。需要改变路径时，按[插件手册](native.md#登记范围与撤销)处理。回退先查[数据版本限制](storage.md)，不要直接拿旧程序打开新数据。
 
-## 公开前另行决定
+## 公开前检查
 
-- 由项目持有人确定项目许可、署名和第三方分发范围，参见 [GitHub 项目许可说明](https://docs.github.com/en/repositories/managing-your-repositorys-settings-and-features/customizing-your-repository/licensing-a-repository)。包内依赖声明与本项目许可分别管理。
+- 自 v1.2.2 起，便携包和源码包都在各自根目录包含 [项目许可证](../LICENSE)。发布前核对署名和第三方分发范围。旧版归档保留原始文件和校验值。
 - 在本地核对完整 Git 历史、截图、测试产物和作者邮箱。当前的工作树检查不覆盖历史提交。
 - 公开仓库、上传附件、签名和外部发布均需单独安排。此流程不创建远程仓库、推送或发起公开发布。
