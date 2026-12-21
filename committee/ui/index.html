@@ -5,11 +5,13 @@
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <title>Agent Committee · 工作组</title>
   <link rel="icon" href="/assets/mark.svg">
+  <script src="/assets/theme.js"></script>
   <link rel="stylesheet" href="/assets/app.css">
   <script type="module" src="/assets/app.js"></script>
 </head>
 <body>
   <section id="gate">
+    <button class="iconOnly themeSwitch" type="button" aria-label="切换主题"></button>
     <form id="login" autocomplete="off">
       <div class="brand"><img src="/assets/mark.svg" alt="">Agent Committee</div>
       <h1>进入组长控制台</h1>
@@ -27,6 +29,7 @@
     <header id="bar">
       <div class="brand"><img src="/assets/mark.svg" alt="">Agent Committee</div>
       <div id="project"></div>
+      <button class="iconOnly themeSwitch" type="button" aria-label="切换主题"></button>
       <div class="actions" id="toolbar"></div>
     </header>
     <div id="connection" hidden role="status">服务已断开。当前显示最后一次同步的内容，重新连接后才能操作。</div>
@@ -38,7 +41,10 @@
     <main data-panel="center">
       <aside id="left" aria-label="连线列表">
         <div class="sideHeading"><h2>我的连线</h2><button data-act="newLine" class="small primary">＋ 新建连线</button></div>
-        <input id="findLine" type="search" autocomplete="off" aria-label="搜索连线" placeholder="搜索连线">
+        <div class="lineSearch">
+          <svg class="i" aria-hidden="true"><use href="/assets/icons.svg#search"/></svg>
+          <input id="findLine" type="search" autocomplete="off" aria-label="搜索连线" placeholder="搜索连线">
+        </div>
         <div id="proposals" aria-live="polite" hidden></div>
         <nav id="lines" aria-label="当前和历史连线"></nav>
       </aside>

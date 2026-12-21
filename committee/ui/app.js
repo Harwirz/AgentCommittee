@@ -182,7 +182,8 @@ async function watch(signal) {
         while ((i=buffer.indexOf('\n\n'))>=0) {
           const block=buffer.slice(0,i);
           buffer=buffer.slice(i+2);
-          const match=block.match(/^data: (\d+)$/m);
+          // Managed storage sends index-revision and line-revisions as a pair.
+          const match=/^data: \d+(?:-\d+)?$/m.test(block);
           // A revision can arrive before the write response has selected the
           // next line. Keep the event, but refresh only after that transition.
           if (match && writing) await writing;

@@ -101,7 +101,7 @@ export function renderBar(s) {
     ${s.line.ended==null?`${s.line.empty?'':button('pause',s.paused?'恢复派发':'暂停派发',s.paused?'play':'pause','',s.paused?'warn':'')}
     ${s.line.empty?'':`<button data-act="issues">${icon('inbox')}未决事项<span class="num ${total?'attention':''}">${total}</span></button>`}
     ${button('diagnose','连接诊断','signal')}`:''}
-    ${s.management?button('settings','设置'):''}
+    ${s.management?button('settings','设置','settings'):''}
     <span class="leader">${avatar('leader',true)}组长</span>${mini('logout','退出控制台','logout')}`;
 }
 

@@ -79,6 +79,7 @@ export function renderLines(s){
   $('left').classList.toggle('pending',!!proposals.length);
   $('mobile').querySelector('[data-panel=left]').textContent=proposals.length?`连线 (待确认 ${proposals.length})`:'连线';
   $('roomState').textContent=line.empty?'':status(line);
+  $('roomState').classList.toggle('connected', !closed && !line.detached && line.linked.length===2);
   $('roomState').hidden=line.empty;
   $('workspace').classList.toggle('historical',closed);
   $('readOnly').hidden=!closed;

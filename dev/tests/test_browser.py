@@ -58,6 +58,57 @@ def login(browser, team, leader):
     return page, errors
 
 
+def test_theme_switch_is_local_and_keeps_draft(browser, tmp_path):
+    with serve(tmp_path / "theme.db") as (team, client):
+        lead(team, "send", to="all", body="讨论")
+        page, errors = login(browser, team, client)
+        try:
+            theme = "getComputedStyle(document.documentElement).colorScheme"
+            assert page.evaluate(theme) == "dark"
+            page.fill("#body", "仅本地草稿")
+            page.get_by_role("button", name="切换到浅色").click()
+            assert page.evaluate(theme) == "light"
+            assert page.input_value("#body") == "仅本地草稿"
+            page.reload()
+            page.locator("#workspace").wait_for()
+            assert page.evaluate(theme) == "light"
+            page.get_by_role("button", name="切换到深色").click()
+            assert page.evaluate(theme) == "dark"
+            assert not errors
+        finally:
+            page.close()
+
+
+def test_managed_approval_counter_refreshes_without_reload(browser, tmp_path):
+    from dev.tests.test_lines import endpoint
+
+    driver = SimpleNamespace(channels=lambda: {}, tick=lambda: None, close=lambda: None)
+    with serve(tmp_path / "counter.db", managed=True, driver=driver) as (team, client):
+        a, b = endpoint("codex"), endpoint("antigravity")
+        client.post(
+            "/api/create_line",
+            json=request(
+                team,
+                name="自动更新",
+                endpoints={"codex": a.target, "antigravity": b.target},
+                auto=False,
+            ),
+        ).raise_for_status()
+        page, errors = login(browser, team, client)
+        try:
+            page.select_option("#approvalMode", "manual")
+            page.locator("#approvalMode.moderated").wait_for()
+            channel = driver.teams()[0]
+            channel.call("get_rules", request(team), identity=a)
+            channel.call("send_message", request(team, to="antigravity", body="等待审批"), identity=a)
+            page.locator("#approvalCount").get_by_text("1", exact=True).wait_for()
+            page.click("#approvalTab")
+            assert "等待审批" in page.inner_text("#feed")
+            assert not errors
+        finally:
+            page.close()
+
+
 def test_codex_binding_and_live_reachability_are_separate(browser, tmp_path):
     from dev.tests.test_native import link
 

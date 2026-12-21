@@ -91,6 +91,8 @@ def test_plugin_allowlist_and_source_snapshot():
     assert b"EXERCISE.md" not in files["committee/ui/forms.js"]
     assert b"EXERCISE.md" in files["dev/exercises/controls.js"]
     shipped = release.inputs(release.PLUGINS)
+    for host in ("codex", "antigravity"):
+        assert shipped[f"plugins/{host}/assets/logo.svg"] == files["committee/ui/mark.svg"]
     assert {name for name in shipped if name.endswith(".cmd")} == {
         "plugins/antigravity/scripts/notify.cmd"
     }

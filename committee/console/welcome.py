@@ -119,6 +119,8 @@ def window(root, settings, *, opener=webbrowser.open):
 
     directory = launcher.data_dir(settings)
     root.title("Agent Committee")
+    if sys.platform == "win32" and getattr(sys, "frozen", False):
+        root.iconbitmap(default=sys.executable)
     root.resizable(False, False)
     style = ttk.Style(root)
     style.configure("AC.TButton", font=("Microsoft YaHei UI", 10), padding=(10, 6))
@@ -130,7 +132,7 @@ def window(root, settings, *, opener=webbrowser.open):
     ttk.Label(
         frame,
         text="Agent Committee    v" + __version__,
-        foreground="#206a56",
+        foreground="#af381d",
         font=("Segoe UI Semibold", 11),
     ).grid(sticky="w")
     ttk.Label(frame, textvariable=title, font=("Microsoft YaHei UI", 15, "bold")).grid(
@@ -147,7 +149,7 @@ def window(root, settings, *, opener=webbrowser.open):
         frame,
         textvariable=status,
         wraplength=435,
-        foreground="#275749",
+        foreground="#604536",
         font=("Microsoft YaHei UI", 10),
     ).grid(sticky="w", pady=(11, 0))
     ttk.Label(

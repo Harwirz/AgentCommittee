@@ -242,6 +242,7 @@ def make_app(
             "app.js",
             "access.js",
             "app.css",
+            "theme.js",
             "lines.js",
             "settings.js",
             "rules.js",
