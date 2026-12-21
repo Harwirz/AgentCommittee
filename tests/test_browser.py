@@ -1272,6 +1272,14 @@ def test_create_reuse_rules_diff_and_readonly_history(browser, tmp_path, monkeyp
         page.locator("#approvalTab").click()
         assert "没有待审批" in page.locator("#feed").inner_text()
         page.set_viewport_size({"width": 1440, "height": 900})
+        # A second click on the selected line used to block the next click during refresh.
+        page.evaluate("""() => {
+          document.querySelector('#lines [aria-current=page]').click();
+          document.querySelector('#rulesTab').click();
+        }""")
+        page.locator("#rulesPane .rulePaper").wait_for()
+        assert "已发布 v1" in page.locator(".ruleMeta").inner_text()
+        page.locator("[data-filter=all]").click()
         page.locator("#lines [data-act=line]").filter(has_text="翻译工作").click()
         page.locator("#lineInfo .lineTitle").filter(has_text="翻译工作").wait_for()
         page.locator("#lineInfo [data-act=endLine]").click()

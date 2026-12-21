@@ -147,6 +147,13 @@ async function refresh(reset=false) {
 }
 async function selectLine(id) {
   if(writing||switching) return;
+  // Returning from the mobile sidebar must not lock the tabs on the active line.
+  // Its snapshot already follows the live event stream.
+  if(!offline&&state.line.id===id){
+    switchPanel('center');
+    $('feed').scrollTop=$('feed').scrollHeight;
+    return;
+  }
   switching=true;
   requested=id;
   try {
