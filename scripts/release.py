@@ -2,6 +2,7 @@
 
 import hashlib
 import json
+import posixpath
 import re
 import tempfile
 import zipfile
@@ -86,6 +87,8 @@ FILES = (
     "docs/evidence/relay.json",
     "docs/evidence/console.png",
     "docs/evidence/monitor.png",
+    "docs/evidence/message-approval.png",
+    "docs/evidence/message-approval-mobile.png",
     "docs/evidence/rules.png",
     *(
         f"docs/evidence/{member}-writes/{artifact}"
@@ -148,9 +151,24 @@ def inputs():
     return files
 
 
+def check_documentation(files):
+    """Make every bundled guide usable without the checkout next to it."""
+    for path, raw in files.items():
+        if not (path == "README.md" or path.startswith("docs/") and path.endswith(".md")):
+            continue
+        for url in re.findall(r"\]\(([^)]+)\)", raw.decode("utf8")):
+            relative = url.split("#")[0]
+            if not relative or ":" in relative:
+                continue
+            name = posixpath.normpath(posixpath.join(posixpath.dirname(path), relative))
+            if name not in files and not any(p.startswith(name + "/") for p in files):
+                raise ValueError(f"Missing local documentation link in {path}: {name}")
+
+
 def archive(files=None, *, suffix="windows"):
     if files is None:
         files = inputs()
+    check_documentation(files)
     root = "AgentCommittee-" + __version__
     dist = ROOT / "dist"
     dist.mkdir(exist_ok=True)
