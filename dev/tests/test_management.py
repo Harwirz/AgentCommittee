@@ -152,16 +152,29 @@ def test_launcher_tk_and_shortcut(tmp_path, monkeypatch):
     opened = []
     try:
         launch = welcome.window(root, Settings(), opener=opened.append)
+        primary = next(
+            widget
+            for section in root.winfo_children()[0].winfo_children()
+            for widget in section.winfo_children()
+            if widget.cget("text") == "打开控制台"
+        )
         launch()
         assert started.wait(1)
         assert calls[0] != threading.get_ident()
         launch()
         root.after(1, ready.set)
         until = time.monotonic() + 3
+        while primary.instate(["disabled"]) and time.monotonic() < until:
+            root.update()
+            time.sleep(0.01)
+        assert len(calls) == 1 and opened == []
+        assert primary.cget("text") == "打开控制台"
+        primary.invoke()
+        until = time.monotonic() + 3
         while not opened and time.monotonic() < until:
             root.update()
             time.sleep(0.01)
-        assert len(calls) == 1
+        assert len(calls) == 2
         assert opened == ["http://127.0.0.1:9831/"]
     finally:
         ready.set()

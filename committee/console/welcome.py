@@ -172,7 +172,7 @@ def window(root, settings, *, opener=webbrowser.open):
         control.pack(side="left", padx=(0, 7))
         return control
 
-    def present(result):
+    def present(result, *, open_browser):
         # The UI thread owns all Tk calls, including error reporting.
         primary.configure(state="normal")
         offline.configure(state="normal")
@@ -193,14 +193,14 @@ def window(root, settings, *, opener=webbrowser.open):
         detail.set(url + "     ·     服务 v" + info["version"] + "   " + info["instance"])
         primary.configure(text="打开控制台")
         copy_button.configure(state="normal")
-        if not opener(url + "/"):
+        if open_browser and not opener(url + "/"):
             status.set("请在浏览器手动打开上面的本机地址。")
         elif info["version"] != __version__:
             status.set("当前服务与启动器版本不同。请在设置中停止旧服务，再打开控制台。")
         else:
             status.set("首次使用请复制密钥，在控制台登录并勾选保持登录。")
 
-    def open_console():
+    def check_service(*, open_browser=False):
         if primary.instate(["disabled"]):
             return
         title.set("正在核实本机服务…")
@@ -220,7 +220,7 @@ def window(root, settings, *, opener=webbrowser.open):
             if not result.done():
                 root.after(60, poll)
                 return
-            guard(lambda: present(result))()
+            guard(lambda: present(result, open_browser=open_browser))()
 
         threading.Thread(target=prepare, daemon=True).start()
         root.after(25, poll)
@@ -272,7 +272,7 @@ def window(root, settings, *, opener=webbrowser.open):
                 Upgrade(layout, settings).rollback()
                 status.set("已恢复升级前入口。请关闭启动器，改用旧版。")
 
-    primary = button(actions, "打开控制台", open_console)
+    primary = button(actions, "打开控制台", lambda: check_service(open_browser=True))
     copy_button = button(actions, "复制组长密钥", copy)
     copy_button.configure(state="disabled")
     button(actions, "创建桌面快捷方式", lambda: status.set("已创建 " + shortcut().name))
@@ -283,7 +283,7 @@ def window(root, settings, *, opener=webbrowser.open):
     maintenance_menu.add_command(label="回退到升级前…", command=guard(lambda: maintenance(False)))
     offline = ttk.Menubutton(tools, text="离线维护", menu=maintenance_menu)
     offline.pack(side="left")
-    return guard(open_console)
+    return guard(check_service)
 
 
 def run():
