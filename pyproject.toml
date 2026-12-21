@@ -7,6 +7,8 @@ name = "agent-committee"
 version = "1.2.1"
 description = "Local, explicit team collaboration for user-selected native sessions"
 requires-python = ">=3.10"
+license = "LicenseRef-MITNC-1.0"
+license-files = ["LICENSE"]
 dependencies = [
   "fastapi==0.162.5",
   "mcp==1.30.0",
@@ -45,3 +47,4 @@ target-version = "py310"
 
 [tool.ruff.lint]
 select = ["E4", "E7", "E9", "F", "I", "B", "UP", "SIM"]
+

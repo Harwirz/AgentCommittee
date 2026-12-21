@@ -38,4 +38,4 @@
 
 [项目结构](dev/README.md) · [运行边界](docs/operations.md) · [设计大纲](docs/design/AGENT_TEAM_SPEC.md) · [实施计划](docs/design/roadmap.md) · [验证记录](dev/records/README.md) · [反馈与贡献](CONTRIBUTING.md) · [安全说明](SECURITY.md)
 
-当前工作区用于本地开发和发布验证。项目尚未指定开源许可证，公开分发前需另行确定许可与授权范围。
+[![License: MITNC-1.0](https://img.shields.io/badge/License-MITNC--1.0-red.svg)](https://github.com/the-shop/mitnc/blob/main/LICENSE)
