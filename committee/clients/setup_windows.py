@@ -306,7 +306,9 @@ def run(data):
     )
     config = Path.home() / ".gemini" / "config"
     print("1. 登记 Codex 和 Antigravity 本地插件（推荐）")
-    print("2. 仅配置 lab 项目进行验证")
+    lab_enabled = not portable and (root / "lab/.agents/mcp_config.json").is_file()
+    if lab_enabled:
+        print("2. 仅配置 lab 项目进行验证")
     print("3. 撤销上次登记，保留团队数据")
     print("4. 只登记通知程序，插件由你自行安装")
     print("5. 只升级已安装的 Codex 本地插件，保留连线")
@@ -315,10 +317,15 @@ def run(data):
     if config_file(data, board_setup.STATE).exists():
         print("原生来信单独登记。要完全卸载，请先用 7 撤销已选项目，再用 3。")
     option = input("选择 1 至 7，其他输入不修改 > ").strip()
+    if option == "2" and not lab_enabled:
+        return
     if option not in {"1", "2", "3", "4", "5", "6", "7"}:
         return
     if option in {"6", "7"}:
-        folder = input("本地项目目录（直接回车选本包 lab） > ").strip().strip('"')
+        default = "直接回车选择 lab" if lab_enabled else "直接回车取消"
+        folder = input(f"本地项目目录（{default}） > ").strip().strip('"')
+        if not folder and not lab_enabled:
+            return
         project = Path(folder) if folder else root / "lab"
         require(project.is_dir(), "path", "找不到项目目录。")
         print("项目", project.resolve())

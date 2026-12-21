@@ -19,4 +19,26 @@ hint-*.json
 .env.*
 *.log
 *.bak
-lab/output/
+
+# Private working copy of the optional lab and all generated output.
+# The versioned, clean template is in dev/lab.
+/lab/
+/dev/lab/output/
+/dev/archive/
+/dev/work/
+/release/
+.coverage
+htmlcov/
+*.zip
+*.whl
+*.sha256
+*.spec
+*.lnk
+*.tmp
+*.user
+.vs/
+.idea/
+.vscode/
+Thumbs.db
+Desktop.ini
+.DS_Store

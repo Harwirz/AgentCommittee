@@ -17,6 +17,7 @@ from committee.console.browser import BrowserAccess
 from committee.console.panel import origin as local_origin
 
 from .authority import OWNER
+from .config import EXERCISES
 from .contracts import StopService, parse
 from .core import Team
 from .errors import Rejected, require
@@ -121,6 +122,7 @@ class LocalOnly:
 def overview(team, channels, line_id=None):
     """Join a transient capability check to the current link, never to a previous one."""
     state = team.state(line_id) if isinstance(team, Lines) else team.state()
+    state["lab_available"] = EXERCISES is not None
     checks = channels.get("routes", {})
     for member in state["members"]:
         link = member.get("native")
@@ -234,6 +236,8 @@ def make_app(
 
     @api.get("/assets/{file}")
     async def asset(file: str):
+        if EXERCISES and file == "exercises.js":
+            return FileResponse(EXERCISES / "controls.js")
         if file not in {
             "app.js",
             "access.js",

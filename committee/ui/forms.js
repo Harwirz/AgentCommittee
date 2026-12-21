@@ -1,4 +1,4 @@
-import {$,esc,pretty,label,button,mini,roster,opt,done,date,issueList,jobs,bindingState,wakeInfo,pendingWork,workLabel,taskFamily} from './views.js';
+import {$,esc,pretty,label,button,mini,roster,opt,done,date,issueList,jobs,bindingState,wakeInfo,pendingWork,workLabel} from './views.js';
 
 function input(text,name,value='',size=300) {
   return `<label>${text}<input name="${name}" maxlength="${size}" value="${esc(value)}" required></label>`;
@@ -35,11 +35,10 @@ export function panel(title,html,submit='',onSubmit,kind='primary') {
 export const confirmBox = (title,body,cta,fn,danger=false) =>
   panel(title,`<p>${esc(body)}</p>`,cta,fn,danger?'danger':'primary');
 
-export function taskForm(s,action,t,send) {
+export async function taskForm(s,action,t,send) {
   const revise=action==='revise', sample=action==='sample';
   const task=t || {};
-  const example=sample?{title:'检查一个均值函数的边界条件',instruction:'在 lab 按 EXERCISE.md 分工。执行者实现 mean，复核者独立设计边界测试。先验证原行为，等组长确认新条件后再修改。只用本任务号对应的输出目录。',
-    acceptance:['普通输入计算算术平均数','给出空数组的实际异常类型和测试证据']}:task;
+  const example=sample && s.lab_available?(await import('./exercises.js')).example:task;
   const roles=`<div class="pairFields">${select('执行者','to',roster(s,s.members[0].agent_id))}
     ${select('独立复核者','reviewer',roster(s,s.members[1].agent_id))}</div>`;
   const heading=revise?'更新目标与验收条件':'新建协作任务';
@@ -127,21 +126,7 @@ export function diagnostics(s,member=null) {
     ${(!member||member.adapter==='codex')?'<p class="note">换聊天前，可在候选 Codex 聊天里检查本机能否定位它。不会更改已有连线或发出测试消息。</p>':''}
     <p class="note">用插件发起连线，或在成员卡片填入原聊天 ID。默认排到下一轮，Codex 可选本轮收件。未确认的投递不会自动重发。</p>`;
   return panel(member?'成员接入管理':'连接诊断',intro+(member?[member]:s.members).map(m=>memberData(m,s)).join('')+
-    `<small>任务超时 ${s.limits.timeout_minutes} 分钟 · 回执期限 ${s.limits.receipt_seconds} 秒 · 最大委派深度 ${s.limits.max_depth} · 接入实测见 docs/compatibility.md</small>`);
-}
-
-function exercisePrompt(s,root,work) {
-  // Copy only generated identifiers and versions. Never promote a peer message
-  // or the text of a task into the leader's instructions.
-  const family=taskFamily(s.tasks,root.id);
-  const actions=work.filter(t=>family.has(t.id)).map(workLabel).join('，');
-  return `本轮由我授权在 lab 仅处理根任务 ${root.id} v${root.version} 的均值练习。`+
-    (actions?`即使没有新消息，也请核对这些待办（先处理下级委派）${actions}。`:'')+
-    '用 sync、get_task 复查当前版本与分工，换版或已完成时不按旧指令工作。'+
-    '允许阅读 lab 根目录 README.md、EXERCISE.md、mean.py、Check.ps1 及本次任务目录。按操作卡处理，只编辑本任务分工给你的文件。'+
-    `需要测试时先检查本轮文件，在 lab 根目录用 PowerShell 7 运行 .\\Check.ps1 -TaskId ${root.id} 。`+
-    '该脚本会激活并核对 Quantum，即使 PowerShell 找不到 conda 命令也可使用。按实测提交成果和证据。'+
-    '保留原生审批，禁止访问其他项目或外部资源。遇阻时仅在凭证有效且未接管时用 respond_task 报告可公开的阻塞原因，需要同伴时交代进度后停止。';
+    `<small>任务超时 ${s.limits.timeout_minutes} 分钟 · 回执期限 ${s.limits.receipt_seconds} 秒 · 最大委派深度 ${s.limits.max_depth}</small>`);
 }
 
 export function reviewEntry(s,id,send) {
@@ -157,7 +142,7 @@ export function reviewEntry(s,id,send) {
     });
 }
 
-export function memberAction(s,m,action,send) {
+export async function memberAction(s,m,action,send) {
   const id=m.agent_id, agent={agent_id:id,epoch:m.epoch};
   const route={...agent,generation:m.generation,binding_id:m.binding_id};
   if(action==='turnMode') {
@@ -185,17 +170,15 @@ export function memberAction(s,m,action,send) {
     m.native.auto?'确认暂停':'确认开启',()=>send('set_wake',{...route,auto:!m.native.auto}));
   if (action==='entry') {
     const work=pendingWork(s,id);
-    const labs=s.tasks.filter(t=>s.id==='demo' && !t.parent_id && !done(t) && t.instruction.includes('EXERCISE.md') && [t.assignee,t.reviewer].includes(id));
-    const choice=labs.length>1?select('勾选练习时只授权所选任务','root',labs.map(t=>opt(t.id,`${t.id} v${t.version} · ${t.title}`)).join('')):'';
+    const extra=s.lab_available?(await import('./exercises.js')).authorization(s,id,work,select):null;
     return panel('本轮收件 · '+label(id),
     `<p>只在第 ${m.generation} 代绑定的原聊天使用。上次调用结束后再复制。会废止旧票并允许本轮使用成员工具。换窗口请重新配对。用完清空剪贴板，勿转发或截图。</p>
     ${m.entry_pending?`<p class="warning">${m.review_entry?'单次复核指令尚未使用':'上次指令尚未完成首次同步'}，有效期至 ${date(m.ticket_until)}。仅在确认原聊天已停止或指令已丢失时重新生成。</p>`:''}
     ${work.length?`<p class="note">${m.counts.queued?'':'没有新消息。'}待办仍需在原聊天核对，已确认的消息不会重发。<br>${work.map(t=>esc(workLabel(t))).join('<br>')}</p>`:''}
-    ${choice}${labs.length?`<label class="labConsent"><input name="lab" type="checkbox"><span>本轮做 lab 均值练习${labs.length===1?' · '+esc(labs[0].id):''}。允许读取演练卡和基线，只编辑本轮分工文件，用 Check.ps1 激活 Quantum，运行已检查的本地测试。保留原生审批。</span></label>`:''}`,
+    ${extra?.html||''}`,
     '生成并复制本轮指令',async data=>{
-      const root=labs.length===1?labs[0]:labs.find(t=>t.id===data.root);
       const res=await send('issue_entry',{...agent,generation:m.generation,binding_id:m.binding_id});
-      const exercise=root && data.lab==='on'?exercisePrompt(s,root,work):'';
+      const exercise=extra?.prompt(data)||'';
       await copyPairing(res.prompt+exercise);
     });
   }
@@ -236,7 +219,7 @@ export function memberAction(s,m,action,send) {
 
 async function copyPairing(prompt) {
   try { await navigator.clipboard.writeText(prompt); }
-  catch { throw Error('旧通道已失效，复制失败。请允许复制并重新生成指令，或运行 Access.cmd 联调。'); }
+  catch { throw Error('旧通道已失效，复制失败。请允许复制并重新生成指令。'); }
 }
 
 export function issues(s) {

@@ -16,7 +16,7 @@ let syncedAt=0;
 setInterval(()=>{ if(state) updateSeen(state.now+(performance.now()-syncedAt)/1000); },30000);
 const current = () => state?.tasks.find(t=>t.id===selected);
 $('host').textContent=location.host;
-if (location.port==='8766') $('loginGuide').textContent='模拟演示使用独立数据库。运行 Access.cmd，选择 5 复制演示凭据，仅在本页粘贴。';
+if (location.port==='8766') $('loginGuide').textContent='此端口仅供独立演练。请用对应的演示凭据登录。';
 function toast(text) {
   clearTimeout(timer);
   $('toast').textContent=text;
@@ -365,12 +365,12 @@ async function act(action,id) {
       clearSearch();
       setFilter('all'); render(true); $('right').scrollTop=0;
       switchPanel('center'); break;
-    case 'new': case 'sample': case 'revise': taskForm(state,action,task,send); break;
+    case 'new': case 'sample': case 'revise': return taskForm(state,action,task,send);
     case 'versions': case 'return': case 'close': case 'cancel': case 'reassign':
       manageTask(state,action,task,send); break;
     case 'pair': case 'probe': case 'entry': case 'hold': case 'resume': case 'unbind':
     case 'linkNative': case 'unlinkNative': case 'toggleWake': case 'turnMode':
-      memberAction(state,person,action,send); break;
+      return memberAction(state,person,action,send);
     case 'approveLink': return approve(state,id,send);
     case 'declineLink':
       await send('decide_link',{proposal:id,approve:false});

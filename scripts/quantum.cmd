@@ -1,5 +1,6 @@
 @echo off
 set "PYTHONUTF8=1"
+set "PYTHONDONTWRITEBYTECODE=1"
 set "PYTHONIOENCODING=utf-8"
 if defined CONDA_PREFIX for %%D in ("%CONDA_PREFIX%") do if /I "%%~nxD"=="Quantum" if exist "%CONDA_PREFIX%\python.exe" if exist "%CONDA_PREFIX%\conda-meta\history" exit /b 0
 
@@ -20,9 +21,14 @@ if defined _CONDA_ROOT if exist "%_CONDA_ROOT%\condabin\conda.bat" (
     call "%_CONDA_ROOT%\condabin\conda.bat" activate Quantum
     goto verify
 )
-if exist "E:\anaconda\hondai\condabin\conda.bat" if exist "E:\anniEnv\Quantum\python.exe" (
-    call "E:\anaconda\hondai\condabin\conda.bat" activate "E:\anniEnv\Quantum"
-    goto verify
+rem Explorer and plugin processes may not inherit the Conda shell hook.
+if exist "%USERPROFILE%\.conda\environments.txt" (
+    for /f "usebackq delims=" %%D in ("%USERPROFILE%\.conda\environments.txt") do (
+        if exist "%%D\condabin\conda.bat" if exist "%%D\Scripts\conda.exe" if exist "%%D\conda-meta\history" (
+            call "%%D\condabin\conda.bat" activate Quantum
+            goto verify
+        )
+    )
 )
 call conda activate Quantum
 :verify

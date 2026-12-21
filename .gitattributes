@@ -1,4 +1,7 @@
 * text=auto eol=lf
 # Preserve original byte hashes of the recorded test artifacts.
-docs/evidence/** -text
+dev/records/evidence/** -text
 *.png binary
+*.ico binary
+*.cmd text eol=crlf
+*.ps1 text eol=crlf

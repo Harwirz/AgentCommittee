@@ -183,7 +183,7 @@ export function renderSide(s,selected) {
   $('tasks').innerHTML=`<button class="allItem ${selected?'':'current'}" data-act="task" data-id="">
     ${icon('chat')} 全部讨论 <span class="grow"></span>${s.messages.length}</button>`+
     (entries.join('')||'<p class="muted hint">暂无任务。新建任务后，可按任务查看讨论和验证结果。</p>')+
-    (!s.line.empty && !closed && !s.line.linked.length && (!s.tasks.length || s.members.some(m=>m.capabilities.simulation))?button('sample','用均值函数示例开始','plus','','linkRow'):'');
+    (s.lab_available && !s.line.empty && !closed && !s.line.linked.length && (!s.tasks.length || s.members.some(m=>m.capabilities.simulation))?button('sample','用均值函数示例开始','plus','','linkRow'):'');
 }
 
 const types={task:'任务',revision:'新版本',response:'任务回应',result:'提交成果',review:'复核',
@@ -233,7 +233,7 @@ function empty(s,filter,query) {
     <h2>${title}</h2><p>${note}</p>
     ${fresh?button('newLine','新建连线','plus','','primary'):''}
     ${s.link_requests.length?button('connections','查看连线申请','inbox','','small'):''}
-    ${fresh&&!s.lines.length?button('sample','用均值函数示例开始','','','linkRow'):''}</section>`;
+    ${fresh&&s.lab_available&&!s.lines.length?button('sample','用均值函数示例开始','','','linkRow'):''}</section>`;
 }
 
 let firstId, queueKey;

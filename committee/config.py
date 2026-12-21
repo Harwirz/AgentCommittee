@@ -1,9 +1,16 @@
+import sys
 from pathlib import Path
 from typing import Annotated
 
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
 
 from .adapters import ADAPTERS
+
+# Optional examples are available only in the source checkout.
+_examples = Path(__file__).resolve().parents[1] / "dev/exercises"
+EXERCISES = (
+    _examples if not getattr(sys, "frozen", False) and (_examples / "commands.py").is_file() else None
+)
 
 Name = Annotated[str, StringConstraints(pattern=r"^[a-z][a-z0-9_-]{0,39}$")]
 Label = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=100)]

@@ -40,7 +40,7 @@ def locate(settings):
     except (OSError, ValueError, httpx.HTTPError, Rejected) as exc:
         raise Rejected(
             "occupied",
-            f"通信端口 {settings.port} 被占用或服务还在启动。旧版运行中请先用 Stop.cmd 安全停止。请勿向未知页面粘贴密钥。",
+            f"通信端口 {settings.port} 被占用或服务还在启动。旧版运行中请先在原控制台的设置中停止服务。请勿向未知页面粘贴密钥。",
         ) from exc
 
 
@@ -81,7 +81,8 @@ def shortcut(folder=None):
         if getattr(sys, "frozen", False)
         else Path(__file__).resolve().parents[2]
     )
-    target = root / "AgentCommittee.cmd"
+    portable = bool(getattr(sys, "frozen", False))
+    target = root / ("AgentCommittee.exe" if portable else "AgentCommittee.cmd")
     require(target.is_file(), "shortcut", "启动文件缺失，请检查安装目录。")
     if folder is None:
         folder = Path(shell.SHGetFolderPath(0, shellcon.CSIDL_DESKTOPDIRECTORY, None, 0))
@@ -92,7 +93,7 @@ def shortcut(folder=None):
     )
     link.SetPath(str(target))
     link.SetWorkingDirectory(str(root))
-    link.SetShowCmd(7)
+    link.SetShowCmd(1 if portable else 7)
     link.SetDescription("打开本机 Agent Committee 组长控制台")
     link.QueryInterface(pythoncom.IID_IPersistFile).Save(str(file), 0)
     return file

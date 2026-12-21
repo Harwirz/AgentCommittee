@@ -24,12 +24,12 @@
 
 双端安装材料在 `plugins/codex` 和 `plugins/antigravity`。各自登记后由宿主加载，不往插件目录写团队历史。宿主提供的 `PLUGIN_DATA` 不作为共用服务目录。参见 [Codex 插件规范](https://developers.openai.com/plugins/build/plugins)和 [Antigravity 插件规范](https://antigravity.google/docs/build-plugins/)。不要复制个人配置或运行数据到插件包。
 
-程序内 `committee/clients` 负责宿主适配与注册，`committee/console` 负责浏览器权限、设置和桌面入口，`committee/ui` 为网页静态资源，`committee/storage` 负责目录、索引和升级。业务规则与宿主适配分开。`scripts`、`tests`、`lab`、`build` 和 `dist` 分别存开发工具、测试、隔离练习、构建中间文件与发布包。
+程序内 `committee/clients` 负责宿主适配与注册，`committee/console` 负责浏览器权限、设置和桌面入口，`committee/ui` 为网页静态资源，`committee/storage` 负责目录、索引和升级。业务规则与宿主适配分开。`scripts` 保存源码启动与客户端入口，测试和构建工具在 `dev`。工作文件和历史归档分别放在 `dev/work`、`dev/archive`，当前产品单独放在 `release`。这些目录与 Windows 个人数据互相独立。
 
 ## 升级、重置与恢复
 
 1. 使用原 Windows 账户。旧版使用 `Stop.cmd`，新版从「设置 → 服务」停止。先处理好在途工作并停止旧服务。保持插件原登记目录稳定。新版在取得项目独占锁和通信端口后才检查数据。仅检查启动器或试开端口不会迁移。
-2. 如需预演，在已激活的 Quantum 运行 `python -m scripts.rehearse`。该命令用只读连接备份默认旧库，在系统临时目录核对，结束删除临时副本。不会连到真实聊天。正式首次启动会重新备份并核对，不依赖预演副本。
+2. 如需预演，在已激活的 Quantum 运行 `python -m dev.tools.rehearse`。该命令用只读连接备份默认旧库，在系统临时目录核对，结束删除临时副本。不会连到真实聊天。正式首次启动会重新备份并核对，不依赖预演副本。
 3. 每份旧库按永久连线 ID 分出活动记录及每一份历史。核对 SQLite 完整性、外键、各表内容及绑定可解锁性，成功后才将整个项目目录切换为当前版本。若中断，再运行一次启动器。未完成批次仅保留作排查。已提交的批次不重复导入。
 4. 已领取而尚未确认的工作延续既有重启策略，标为待核实，避免重复外发。旧回执和未决审批不自动通过。服务正常启动后核对连线、成员和待办，再开始协作。
 5. 需要重置登录时，保留启动器，在网页设置中停止服务。在启动器「离线维护 → 重置组长密钥」确认。重新打开网页，用新密钥登录。原生绑定、聊天地址保护、直达订阅和工作记录保持不变。
