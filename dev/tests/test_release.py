@@ -96,7 +96,7 @@ def test_plugin_allowlist_and_source_snapshot():
     shipped = release.inputs(release.PLUGINS)
     mark = files["committee/ui/mark.svg"]
     assert shipped["plugins/antigravity/assets/logo.svg"] == mark
-    # Codex needs explicit dimensions for the original 40-unit artwork.
+    # Codex needs explicit dimensions in addition to the shared scalable viewBox.
     assert shipped["plugins/codex/assets/logo.svg"] == mark.replace(
         b"viewBox=", b'width="80" height="80" viewBox=', 1
     )

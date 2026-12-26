@@ -1,0 +1,180 @@
+/* The header art flexes into unused space so that long project names take priority. */
+@media(min-width:1260px) {
+  #project {align-self:stretch;border:0;flex:1;padding-left:0}
+  #project::after {content:"";height:100%;flex:1;margin-left:6px}
+  [data-theme=dark] #project::after {
+    background:radial-gradient(ellipse 72% 340% at 50% 220%,#1b1316 56%,#a24b24 56.25%,#4b2319 56.6%,transparent 63%)
+  }
+  [data-theme=light] #project::after {
+    background:linear-gradient(115deg,transparent 23%,#264b8e 23.5%,#173478 41%,transparent 49%,#70cff5 49.5%,transparent 50.2%,transparent 55%,#f88c5e 55.5%,transparent 56.3%)
+  }
+}
+
+/* 辉环 */
+[data-theme=dark] .loginArt {align-items:end;justify-content:end;color:#ffdd86}
+[data-theme=dark] .loginArt::before {content:"辉环";margin-right:6%}
+[data-theme=dark] .loginArt::after {content:"ECLIPSE";margin:1% 6% 6%}
+[data-theme=dark] #bar {
+  border-bottom-color:#654031
+}
+[data-theme=dark] #bar .brand {color:#ffdfa0;letter-spacing:.023em}
+[data-theme=dark] #left .sideHeading .primary {color:#ffdb9e;background:#42251c;border-color:#9e4b28}
+[data-theme=dark] #left .sideHeading .primary:hover {background:#643021}
+[data-theme=dark] .lineItem.active {
+  background:radial-gradient(ellipse 74% 130% at 102% 153%,#261b1c 58%,#bd5831 58.6%,#5a2921 60%,#412221 68%);
+  border:1px solid #955331;color:#ffe2ab
+}
+[data-theme=dark] .active .chooseLine .i {color:#ffb570}
+[data-theme=dark] #room {color:#ffddb0;letter-spacing:.08em}
+[data-theme=dark] #discuss {background:linear-gradient(110deg,#2f1e1b,transparent 55%)}
+[data-theme=dark] .tabs button[aria-pressed=true] {color:#aff1dd}
+[data-theme=dark] #approvalTab[aria-pressed=true] {border-color:var(--amber);color:var(--amber)}
+[data-theme=dark] .num.attention {background:#ffc067;color:#36200e;font-weight:700}
+[data-theme=dark] .day:before,[data-theme=dark] .day:after {border:0;height:1px;background:linear-gradient(90deg,transparent,#77462d)}
+[data-theme=dark] .day:after {transform:scaleX(-1)}
+[data-theme=dark] .avatar {border-radius:50%;box-shadow:inset 0 0 0 1px currentColor}
+[data-theme=dark] .avatar.user-leader {color:#ffe6ac;background:#49301c}
+[data-theme=dark] .msgHead b {color:#ffedcf}
+[data-theme=dark] .message.discussion p {color:#f5e6d6}
+[data-theme=dark] .message.decision p {color:#bceada}
+[data-theme=dark] .message.awaitingApproval {padding:13px 15px;margin:6px 0 0;background:linear-gradient(99deg,#362416,#281c19);border:1px solid #754428}
+[data-theme=dark] .awaitingApproval .primary {background:#ffca70;border-color:#ffca70;color:#291b13}
+[data-theme=dark] .awaitingApproval .primary:hover {background:#ffdc8e}
+[data-theme=dark] .member {background:linear-gradient(148deg,#2a1f20,#1a1517)}
+[data-theme=dark] .member .availability .light:not(.gray,.amber) {box-shadow:0 0 0 3px #9de7d419}
+[data-theme=dark] #compose {border-color:#755140;background:#231b1c;border-radius:16px}
+[data-theme=dark] #compose:focus-within {border-color:var(--accent)}
+[data-theme=dark] .composeControls .primary,[data-theme=dark] .badge,[data-theme=dark] #roomState {border-radius:99px}
+[data-theme=dark] #tasks button.current {color:var(--accent)}
+[data-theme=dark] .rulePaper h2 {color:#ffdb9c}
+[data-theme=dark] #dialog {background:linear-gradient(130deg,#32221f,#211b1b 60%);border-color:#895238}
+
+/* 远波 */
+[data-theme=light] .loginArt {color:#fff4d3}
+[data-theme=light] .loginArt::before {content:"远波";transform:skew(-9deg);margin:5% 0 0 6%}
+[data-theme=light] .loginArt::after {content:"RELAY";margin:1% 0 0 6%;font-style:italic;font-synthesis:style}
+[data-theme=light] :is(#left,#bar) {
+  color-scheme:dark;--ink:#f6fbff;--sub:#cfdef4;--muted:#b6cced;--line:#37528b;--stroke:#46649f;
+  --panel:#152c61;--surface:#213c77;--hover:#23427d;--placeholder:#a3bce2;--strong:#7495c6;
+  --accent:#acdfff;--tint:#294d91;--amber:#ffce9b;--warn-bg:#623020;
+  --action:#ff9967;--action-ink:#131e42;--action-hover:#ffb38c;--number:#ff9962;--rail-title:#fff2d4;--ok:#9be6d1;
+  color:var(--ink);background:#091946
+}
+[data-theme=light] #bar {border-bottom-color:#49669e}
+[data-theme=light] #bar .brand {color:#fff1d5;font-style:italic;font-synthesis:style}
+[data-theme=light] .lineItem.active {color:#fff;background:linear-gradient(115deg,#164daa,#17387b);box-shadow:inset 4px 0 #ff955a}
+[data-theme=light] #left .num.attention {background:#ffad77;color:#181b37}
+[data-theme=light] #left .iconOnly:hover {background:#0e2661}
+[data-theme=light] #discuss {background:#fff;border-bottom:1px solid #98b4db}
+[data-theme=light] #room {color:#0e3475}
+[data-theme=light] #room:after {content:"";display:inline-block;background:linear-gradient(90deg,#174aab 30%,transparent 30% 40%,#69b3ed 40% 68%,transparent 68% 78%,#ff8143 78%);
+  transform:skew(-21deg);margin-left:16px;width:21px;height:.74em}
+[data-theme=light] #discuss .tabs button[aria-pressed=true] {border-bottom-width:3px}
+[data-theme=light] .user-leader {background:#132d66;color:#fff5df;border-radius:50%}
+[data-theme=light] .user-codex {background:#1954b6;color:#fff;border-radius:35% 35% 35% 8%}
+[data-theme=light] .user-antigravity {background:#ff9d69;color:#161e48;border-radius:35% 35% 35% 8%}
+[data-theme=light] #feed {background:linear-gradient(#eaf2fb,transparent 45%)}
+[data-theme=light] .message {position:relative;--beam:#8ebce9}
+[data-theme=light] .message:has(>.user-antigravity) {--beam:#f39a67}
+[data-theme=light] .message:has(>.user-leader) {--beam:#405f98}
+[data-theme=light] .message::before {content:"";position:absolute;left:16px;width:3px;top:44px;bottom:5px;
+  background:linear-gradient(var(--beam) 10%,transparent);clip-path:polygon(0 0,100% 0,65% 100%,35% 100%)}
+[data-theme=light] .message>.grow {padding:7px 15px;background:#fff;border:1px solid #d2e0f3;border-radius:0 13px 13px 13px}
+[data-theme=light] .message .grow p {margin-block:4px}
+[data-theme=light] .message {padding-block:4px}
+[data-theme=light] .message .contextTask {margin:5px 0 7px}
+[data-theme=light] .message.awaitingApproval .grow {border-left:3px solid #e96d3a}
+[data-theme=light] #compose:not(:focus-within) {box-shadow:0 3px 0 #c8d8eb}
+[data-theme=light] .member {border-top:3px solid #2970c6}
+[data-theme=light] .member:has(.user-antigravity) {border-top-color:#ef824f}
+[data-theme=light] #taskHeading h2,[data-theme=light] #lineInfo h2 {color:#12367a}
+[data-theme=light] .ruleTop h2 {color:#154897}
+
+/* Fit the three-column layout and the stacked mobile toolbar. */
+@media(max-width:1240px) {
+  #bar {gap:11px;padding-inline:14px}
+  #toolbar {gap:3px}
+  #bar .brand {font-size:21px}
+  #right {padding-inline:15px}
+}
+@media(max-width:1160px) {
+  #left::after {margin-inline:-12px}
+  #discuss .tabs {gap:14px}
+  .message {gap:10px}
+  #room {font-size:22px}
+  #discuss .titleLine {gap:5px}
+  #feed {padding-inline:15px}
+  #project {display:none}
+  #bar {height:60px}
+}
+@media(min-width:981px) and (max-width:1075px) {
+  #discuss .tabs {gap:10px}
+  #discuss .tabs #discussionFilter {max-width:68px}
+  #discuss .tabs button {font-size:12px}
+  #discuss #roomState {display:none}
+}
+@media(max-height:820px) and (min-width:981px) {
+  #bar {height:58px}
+  #left::after {height:calc(100dvh - 462px);min-height:168px}
+  #discuss {padding-top:10px}
+  #discuss .tabs {margin-top:6px}
+  #discuss .tabs button {padding-block:7px}
+  #right #lineInfo {margin-bottom:9px}
+  #right {padding-block:12px}
+  #right .member {padding-block:10px}
+  #right .memberButtons {margin-top:7px}
+  #taskHeading {margin-block:10px;padding-top:9px}
+  #compose {padding:9px}
+  #body {height:40px;min-height:38px}
+  #privacy {margin-top:6px}
+  #composerArea {padding:5px 18px 9px}
+}
+@media(max-width:980px) {
+  #left {border:0}
+  #left::after {height:min(40dvh,60vw);background-position:center,center 45%}
+  #mobile {padding:0 12px;gap:0;background:var(--rail)}
+  #mobile button {padding-block:9px}
+  #mobile button[aria-current] {font-weight:700;box-shadow:inset 0 -3px var(--accent)}
+  #toolbar button {padding-inline:6px}
+  #discuss {padding-top:12px}
+  #bar .brand img {width:32px;height:32px}
+  #bar .brand {font-size:20px}
+}
+@media(min-width:641px) and (max-width:780px) {
+  #bar {gap:8px}
+  #bar .brand {font-size:17px;gap:7px}
+  #toolbar button {padding-inline:4px;font-size:12px}
+  #toolbar [data-act=diagnose] .i,#toolbar [data-act=pause] .i {display:none}
+}
+@media(max-width:640px) {
+  #bar {height:auto;padding:10px 11px 6px;gap:9px}
+  #bar .brand {font-size:19px;align-self:flex-start}
+  #bar .brand img {width:30px;height:30px}
+  #toolbar button {padding-inline:6px;gap:4px}
+  #discuss {padding-inline:12px}
+  #discuss .tabs {margin-top:5px;gap:clamp(6px,3vw,13px)}
+  #room {font-size:20px}
+  .message {padding:10px 0 8px;gap:9px}
+  .msgHead {gap:5px}
+  .msgHead b {font-size:14px}
+  .msgHead time {font-size:11px}
+  .message p {line-height:1.66}
+  #feed {padding-inline:12px}
+  .composeControls .primary {padding-inline:15px}
+  .day {margin:9px 0 0}
+  [data-theme=dark] .message.awaitingApproval {padding:11px}
+  [data-theme=light] .message>.grow {padding:7px 10px}
+  [data-theme=light] .message::before {left:13px;top:40px}
+  [data-theme=light] #room::after {display:none}
+  #discuss .tabs #discussionFilter {max-width:60px;padding-inline:0}
+}
+@media(max-width:380px) {
+  #discuss .tabs:has(#rulesTab:not([hidden])) {gap:6px}
+  #toolbar button {padding-inline:4px}
+  #discuss .titleLine .iconOnly {padding-inline:4px}
+  #bar .brand {font-size:17px}
+  .composeControls .primary {padding-inline:10px}
+  .receipts .details {gap:4px;font-size:11px}
+  #live {font-size:0;gap:0;top:21px;right:96px}
+}
+@media(prefers-reduced-motion:reduce) {button {transition:none}}

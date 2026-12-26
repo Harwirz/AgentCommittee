@@ -9,7 +9,7 @@
     "shortDescription": "连接两段原聊天，直接收发消息并保留组长可见的记录。",
     "category": "Productivity",
     "defaultPrompt": ["打开团队监视", "连接我指定的 Antigravity 原聊天", "给同伴发消息"],
-    "brandColor": "#126653",
+    "brandColor": "#d6351d",
     "logo": "./assets/logo.svg",
     "composerIcon": "./assets/logo.svg",
     "capabilities": [

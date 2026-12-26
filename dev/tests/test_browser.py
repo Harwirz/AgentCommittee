@@ -58,20 +58,52 @@ def login(browser, team, leader):
     return page, errors
 
 
+def test_login_art_tracks_theme_before_authentication(browser, tmp_path):
+    with serve(tmp_path / "login-theme.db") as (team, _):
+        page = browser.new_page(viewport={"width": 1280, "height": 800})
+        try:
+            page.goto(team.settings.origin)
+            art = page.locator("#gate .loginArt")
+            art.wait_for(timeout=5500)
+            assert page.locator("#gate .brand img").get_attribute("src") == "/assets/mark.svg"
+            for name in ("eclipse", "relay"):
+                path = f"/assets/{name}-art.svg"
+                assert path in art.evaluate("el => getComputedStyle(el).backgroundImage")
+                assert page.request.get(team.settings.origin + path).ok
+                page.locator("#gate .themeSwitch").click()
+            page.set_viewport_size({"width": 360, "height": 740})
+            assert page.locator("#gate").evaluate("el => el.scrollWidth <= el.clientWidth")
+            page.set_viewport_size({"width": 640, "height": 360})
+            assert page.locator("#login").evaluate("el => el.getBoundingClientRect().top >= 0")
+            submit = page.locator("#login button")
+            submit.scroll_into_view_if_needed()
+            assert submit.evaluate("el => el.getBoundingClientRect().bottom <= innerHeight")
+        finally:
+            page.close()
+
+
 def test_theme_switch_is_local_and_keeps_draft(browser, tmp_path):
     with serve(tmp_path / "theme.db") as (team, client):
         lead(team, "send", to="all", body="讨论")
         page, errors = login(browser, team, client)
         try:
             theme = "getComputedStyle(document.documentElement).colorScheme"
+            art = "el => getComputedStyle(el, '::after').backgroundImage"
+            mark = page.locator("#bar .brand img")
             assert page.evaluate(theme) == "dark"
+            assert "/assets/eclipse-art.svg" in page.locator("#left").evaluate(art)
+            assert mark.get_attribute("src") == "/assets/mark.svg"
             page.fill("#body", "仅本地草稿")
             page.get_by_role("button", name="切换到浅色").click()
             assert page.evaluate(theme) == "light"
+            assert "/assets/relay-art.svg" in page.locator("#left").evaluate(art)
+            assert mark.get_attribute("src") == "/assets/mark.svg"
             assert page.input_value("#body") == "仅本地草稿"
             page.reload()
             page.locator("#workspace").wait_for()
             assert page.evaluate(theme) == "light"
+            page.set_viewport_size({"width": 360, "height": 740})
+            assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
             page.get_by_role("button", name="切换到深色").click()
             assert page.evaluate(theme) == "dark"
             assert not errors

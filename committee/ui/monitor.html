@@ -5,12 +5,34 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>团队监视</title>
 <style>
-:root{color-scheme:light dark;--bg:#fffaf4;--ink:#2b211d;--muted:#67594e;--accent:#ad3918;--line:#e8dfd6;--accent-ink:white}
-@media(prefers-color-scheme:dark){:root{--bg:#1d1b19;--ink:#f6eee4;--muted:#bdb2a6;--line:#3e3833;--accent:#ff905e;--accent-ink:#25150d}}
+:root {
+  color-scheme:light dark;
+  --bg:#f6f9fc;--ink:#10254f;--muted:#506484;--line:#c9d6e7;
+  --accent:#1948a7;--accent-ink:white;--radius:6px;
+  --brand:#091946;--brand-ink:#fff1d5;
+  --sky:linear-gradient(115deg,transparent 26%,#264b8e 27%,#173478 43%,transparent 58%,
+    #70cff5 59%,transparent 61%,transparent 68%,#f88c5e 69%,transparent 71%);
+}
+@media(prefers-color-scheme:dark) {
+  :root {
+    --bg:#1c1617;--ink:#fff2d7;--muted:#bca99f;--line:#443235;
+    --accent:#a3e2d1;--accent-ink:#132625;--radius:10px;
+    --brand:#161214;--brand-ink:#ffdfa0;
+    --sky:radial-gradient(circle at 50% 215%,#1b1316 104px,#a24b24 105px,#4b2319 106px,transparent 115px);
+  }
+}
 *{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:14px/1.65 "Segoe UI","Microsoft YaHei",sans-serif}
-main{max-width:520px;margin:auto;padding:clamp(16px,6vw,32px)}.brand{display:flex;gap:10px;font-weight:600;align-items:center}
-.brand svg{width:30px;height:30px}h1{font-size:24px;letter-spacing:.02em;margin:24px 0 4px}p{margin:0 0 18px;color:var(--muted)}
-a{color:inherit}#open{font-weight:600;display:flex;justify-content:center;gap:12px;align-items:center;background:var(--accent);color:var(--accent-ink);text-decoration:none;border-radius:9px;padding:10px 12px}
+main{--pad:clamp(16px,6vw,32px);max-width:520px;margin:auto;padding:0 var(--pad) var(--pad)}
+.brand{display:flex;gap:10px;align-items:center;background:var(--brand);color:var(--brand-ink);
+  padding:0 var(--pad);margin-inline:calc(-1 * var(--pad));min-height:64px;
+  font:clamp(18px,5vw,23px)/1.2 Impact,"Arial Narrow",sans-serif;letter-spacing:.02em;text-transform:uppercase}
+.brand::after{content:"";flex:1;align-self:stretch;background:var(--sky)}
+@media(max-width:280px){.brand::after{display:none}}
+.brand svg{width:32px;height:32px;flex:none}
+h1{font:800 24px/1.5 "Noto Sans SC","Microsoft YaHei",sans-serif;letter-spacing:.02em;margin:18px 0 6px}
+p{margin:0 0 18px;color:var(--muted);text-wrap:balance}
+a{color:inherit}#open{font-weight:600;display:flex;justify-content:center;gap:12px;align-items:center;background:var(--accent);color:var(--accent-ink);text-decoration:none;border-radius:var(--radius);padding:10px 12px}
+a:focus-visible{outline:2px solid var(--accent);outline-offset:3px}
 #open:hover{opacity:.9}footer{margin-top:20px;padding-top:16px;border-top:1px solid var(--line);font-size:12px;color:var(--muted)}
 footer a{display:block;font-family:Consolas,monospace;overflow-wrap:anywhere;margin-top:4px}
 </style>

@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="zh-CN">
+<html lang="zh-CN" data-theme="dark">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
@@ -7,23 +7,27 @@
   <link rel="icon" href="/assets/mark.svg">
   <script src="/assets/theme.js"></script>
   <link rel="stylesheet" href="/assets/app.css">
+  <link rel="stylesheet" href="/assets/themes.css">
   <script type="module" src="/assets/app.js"></script>
 </head>
 <body>
   <section id="gate">
     <button class="iconOnly themeSwitch" type="button" aria-label="切换主题"></button>
-    <form id="login" autocomplete="off">
-      <div class="brand"><img src="/assets/mark.svg" alt="">Agent Committee</div>
-      <h1>进入组长控制台</h1>
-      <p id="loginGuide">在本机 <b>Agent Committee</b> 启动器点「复制组长密钥」，粘贴到下方。已授权的浏览器可以直接进入。</p>
-      <label for="key">本机组长凭据</label>
-      <input id="key" type="password" autocomplete="off" required placeholder="在这里粘贴凭据" spellcheck="false">
-      <label class="remember"><input id="remember" type="checkbox" checked>在此浏览器保持登录 30 天</label>
-      <small>仅在自己的电脑上使用。主动退出会撤销授权。</small>
-      <button class="primary wide" type="submit">进入工作组 <svg class="i"><use href="/assets/icons.svg#arrow"/></svg></button>
-      <p role="alert" id="loginError"></p>
-      <footer><span class="light"></span> 仅限本机 <code id="host"></code></footer>
-    </form>
+    <div class="loginCard">
+      <div class="loginArt" aria-hidden="true"></div>
+      <form id="login" autocomplete="off">
+        <div class="brand"><img src="/assets/mark.svg" alt="">Agent Committee</div>
+        <h1>进入组长控制台</h1>
+        <p id="loginGuide">在本机 <b>Agent Committee</b> 启动器点「复制组长密钥」，粘贴到下方。已授权的浏览器可以直接进入。</p>
+        <label for="key">本机组长凭据</label>
+        <input id="key" type="password" autocomplete="off" required placeholder="在这里粘贴凭据" spellcheck="false">
+        <label class="remember"><input id="remember" type="checkbox" checked>在此浏览器保持登录 30 天</label>
+        <small>仅在自己的电脑上使用。主动退出会撤销授权。</small>
+        <button class="primary wide" type="submit">进入工作组 <svg class="i"><use href="/assets/icons.svg#arrow"/></svg></button>
+        <p role="alert" id="loginError"></p>
+        <footer><span class="light"></span> 仅限本机 <code id="host"></code></footer>
+      </form>
+    </div>
   </section>
   <div id="workspace" hidden>
     <header id="bar">

@@ -1,0 +1,56 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 440 500" width="880" height="1000">
+  <defs>
+    <filter id="ink" x="0" y="0" width="100%" height="100%" color-interpolation-filters="sRGB">
+      <feTurbulence type="fractalNoise" baseFrequency=".68" seed="58" numOctaves="3" stitchTiles="stitch"/>
+      <feColorMatrix type="saturate" values="0"/>
+      <feComponentTransfer><feFuncR type="linear" slope="2.4" intercept="-.7"/><feFuncG type="linear" slope="2.4" intercept="-.7"/><feFuncB type="linear" slope="2.4" intercept="-.7"/></feComponentTransfer>
+    </filter>
+    <radialGradient id="haze" cx=".62" cy=".4" r=".64">
+      <stop offset=".2" stop-color="#ffa226"/><stop offset=".49" stop-color="#ea4a0d"/>
+      <stop offset=".6" stop-color="#8a2b0c"/><stop offset=".81" stop-color="#3d1e16"/><stop offset="1" stop-color="#1e1718"/>
+    </radialGradient>
+    <radialGradient id="sun" cx=".37" cy=".77" r=".77">
+      <stop offset=".46" stop-color="#e8510d"/><stop offset=".85" stop-color="#ffb328"/><stop offset="1" stop-color="#fff1a8"/>
+    </radialGradient>
+    <radialGradient id="night" cx=".64" cy=".32" r=".68">
+      <stop stop-color="#200f14"/><stop offset=".8" stop-color="#1c1415"/><stop offset=".94" stop-color="#1a1a20"/>
+      <stop offset=".986" stop-color="#183944"/><stop offset="1" stop-color="#3b8892"/>
+    </radialGradient>
+    <linearGradient id="path" x2="0" y2="1">
+      <stop stop-color="#ffe395"/><stop offset=".6" stop-color="#a9e9ce"/><stop offset="1" stop-color="#287477"/>
+    </linearGradient>
+    <linearGradient id="dusk" x2=".2" y2="1">
+      <stop stop-color="#ff6324"/><stop offset=".47" stop-color="#e63b12"/><stop offset="1" stop-color="#600f13"/>
+    </linearGradient>
+    <filter id="fire" x="-50%" y="-50%" width="200%" height="200%">
+      <feTurbulence type="fractalNoise" seed="5" baseFrequency=".02" numOctaves="5" result="dust"/>
+      <feDisplacementMap in="SourceGraphic" in2="dust" xChannelSelector="R" yChannelSelector="G" scale="90"/>
+      <feGaussianBlur stdDeviation="6"/>
+    </filter>
+  </defs>
+  <path fill="url(#haze)" d="M0 0h440v500H0z"/>
+  <circle cx="277" cy="198" r="176" fill="none" stroke="#ff8f19" opacity=".7" stroke-width="35" filter="url(#fire)"/>
+  <circle cx="273" cy="190" r="152" fill="url(#sun)"/>
+  <circle cx="246" cy="230" r="145" fill="url(#night)"/>
+  <g stroke="#ffdfab" stroke-linecap="round">
+    <path opacity="0.32" stroke-width="0.8" d="M0 21h.2M72 95h.2M98 247h.2M280 31h.2M406 100h.2M384 25h.2M44 333h.2M106 274h.2M239 31h.2M231 276h.2M270 87h.2M106 72h.2M328 14h.2M13 180h.2M413 402h.2M319 38h.2M420 297h.2M93 85h.2M257 390h.2M326 308h.2M81 265h.2M63 15h.2M402 143h.2M4 376h.2M102 337h.2M151 88h.2M364 402h.2M399 146h.2M257 367h.2M118 338h.2M34 338h.2M114 340h.2"/>
+    <path opacity="0.6" stroke-width="1.1" d="M333 41h.2M108 418h.2M202 153h.2M89 248h.2M101 33h.2M32 77h.2M258 338h.2M426 144h.2M113 409h.2M167 122h.2M329 283h.2M262 164h.2M162 153h.2M35 322h.2M381 154h.2M64 256h.2M170 45h.2M31 124h.2M416 177h.2M153 330h.2M60 24h.2M141 254h.2M328 350h.2M63 398h.2M230 413h.2M350 79h.2M261 395h.2M134 200h.2M15 310h.2M281 90h.2M93 359h.2M222 251h.2"/>
+    <path opacity="0.78" stroke-width="1.5" d="M223 30h.2M282 375h.2M384 148h.2M40 336h.2M59 107h.2M378 41h.2M160 82h.2M24 292h.2M412 271h.2M362 330h.2M169 303h.2M14 281h.2M125 127h.2M321 280h.2M429 367h.2M84 384h.2M315 220h.2M400 218h.2M224 409h.2M385 419h.2M103 273h.2M352 417h.2M434 330h.2M256 342h.2M263 198h.2M301 397h.2M176 384h.2M272 223h.2M105 193h.2M11 396h.2M429 378h.2M298 115h.2"/>
+  </g>
+  <path d="M-25 483Q34 283 421 135Q485 119 403 232" fill="none" stroke="#ffc879" opacity=".8"/>
+  <path d="M-70 350Q160 566 531 156L458 564H-40Z" fill="url(#dusk)"/>
+  <path d="M-23 405Q206 565 521 228L458 593H-40Z" fill="#201317"/>
+  <path d="M-23 394Q206 564 521 222" fill="none" stroke="#ffcc62" stroke-width="2.5"/>
+  <path d="M-39 549C97 433 194 294 239 198L131 522Z" fill="url(#path)"/>
+  <path d="M32 528C117 433 194 294 239 198L83 525Z" fill="#fff8cc"/>
+  <path d="M117 543 239 198 131 541ZM149 524 239 198 158 521Z" fill="#7bc6be"/>
+  <path d="M169 529 273 253 220 536Z" fill="#ff5824"/>
+  <path d="M205 543 273 253 220 536Z" fill="#ffc451"/>
+  <circle cx="244" cy="183" r="10" fill="#fff2a9"/>
+  <circle cx="276" cy="240" r="7" fill="#ff6a32"/>
+  <path d="M226 189l41-14M264 245l25-10" stroke="#fff1ad" stroke-width=".9"/>
+  <path fill="none" stroke="#ffd086" opacity=".9" d="M-50 332Q232 473 520 203"/>
+  <path fill="none" stroke="#ff581b" d="M-50 338Q232 479 520 211M-50 353Q232 494 520 221"/>
+  <path d="M0 0h440v500H0z" filter="url(#ink)" style="mix-blend-mode:overlay" opacity=".52"/>
+  <path d="M0 0h440v500H0z" filter="url(#ink)" opacity=".075"/>
+</svg>
