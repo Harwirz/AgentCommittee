@@ -1,7 +1,7 @@
 {
   "name": "committee",
   "logo": "assets/logo.svg",
-  "version": "0.3.5",
+  "version": "0.3.6",
   "displayName": "Agent Committee",
   "description": "在原聊天接收协作请求并与已连接的 Codex 对话。"
 }

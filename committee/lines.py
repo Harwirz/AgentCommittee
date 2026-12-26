@@ -529,9 +529,10 @@ class Lines:
         else:
             require(decision or line_id, "line", "请选择连线")
             team, line = self._lookup(entries, None if decline else line_id)
-        with team.store.transaction() as db:
-            if self.library:
-                self.library.attach(db)
+        shared = self.library or decision or action in {"replace_seat", "end_line", "delete_line"}
+        directory = self.primary.store.path if shared and team is not self.primary else None
+        prefix = "directory." if directory else "main."
+        with team.store.transaction(directory=directory) as db:
             if create:
                 name = data.get("name")
                 if not name:
@@ -562,7 +563,7 @@ class Lines:
                     seats.release(db, now, data, member, native.tail(team, db, member))
                 else:
                     extra = self._decide(
-                        team, db, line, data, now, selected=line_id, replacement=member
+                        team, db, line, data, now, selected=line_id, prefix=prefix, replacement=member
                     )
             elif action in rules.ACTIONS:
                 require(
@@ -573,16 +574,15 @@ class Lines:
                 require(data["version"] == line["version"], "stale", "连线已变，请重新核对。")
                 extra = rules.change(db, self.library.layout.line_dir(line["id"]), action, data, now)
             elif decision:
-                extra = self._decide(team, db, line, data, now, selected=line_id)
+                extra = self._decide(team, db, line, data, now, selected=line_id, prefix=prefix)
             elif not create:
                 if action == "end_line":
-                    seats.end_applications(db, now, self._directory(db, team), line["id"])
+                    seats.end_applications(db, now, prefix, line["id"])
                 self._edit(team, db, line, action, data, now)
             result = {"line_id": line["id"], **extra} if not decline else {}
             if decision:
                 result["approved"] = data["approve"]
             if action == "delete_line":
-                prefix = self._directory(db, team)
                 db.execute(
                     f"""DELETE FROM {prefix}seat_applications WHERE proposal IN
                  (SELECT proposal FROM {prefix}seat_applications WHERE line_id=?)""",
@@ -610,16 +610,8 @@ class Lines:
         targets, _ = native.describe(team, db, addresses)
         native.approve(team, db, now, targets, auto)
 
-    def _directory(self, db, team):
-        if team is self.primary:
-            return "main."
-        if not self.library:
-            db.execute("ATTACH DATABASE ? AS directory", (str(self.primary.store.path),))
-        return "directory."
-
-    def _decide(self, team, db, line, data, now, *, selected, replacement=None):
+    def _decide(self, team, db, line, data, now, *, selected, prefix, replacement=None):
         # Consume the proposal, revoke the old authority, and attach its successor atomically.
-        prefix = self._directory(db, team)
         table = prefix + "link_requests"
         row = db.execute(
             f"SELECT * FROM {table} WHERE id=? AND expires>?", (data["proposal"], now)

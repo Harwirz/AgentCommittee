@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 
-from committee import native
+from committee import native, seats
 from committee.errors import Rejected
 from committee.lines import Lines
 from dev.tests.support import fields
@@ -98,6 +98,43 @@ def test_pending_application_survives_split_and_expiry_is_recorded_once(isolated
     assert not again.state(lid)["link_requests"]
     actions = [r["action"] for r in again.export(lid)["seat_applications"] if r["replacing"]]
     assert actions == ["requested", "declined", "requested", "expired"]
+
+
+@pytest.mark.parametrize("managed", [True, False], ids=["managed", "legacy-secondary"])
+def test_approval_reserves_directory_before_reading_application(isolated_account, monkeypatch, managed):
+    upgrade, lines = isolated_account
+    if managed:
+        lines = Lines(upgrade.open())
+    else:
+        pair(lines, "Other")
+    lid, peer, old = pair(lines, "Research", auto=True)
+    successor = endpoint(old.source)
+    proposal = apply_for(lines, successor)
+    decide = seats.decided
+    calls = []
+
+    def compete(db, now, prefix, request, selected, approved):
+        # Simulate the independent maintenance writer between checking the proposal
+        # and saving the decision. It must wait for this entire transaction.
+        with closing(sqlite3.connect(lines.primary.store.path, timeout=0)) as writer:
+            try:
+                writer.execute("BEGIN IMMEDIATE")
+            except sqlite3.OperationalError as error:
+                assert "locked" in str(error)
+                calls.append(request)
+            return decide(db, now, prefix, request, selected, approved)
+
+    monkeypatch.setattr(seats, "decided", compete)
+    request = fields(line_id=lid, **seat(lines, lid, old.source), proposal=proposal, remind=True)
+    result = lines.admin("replace_seat", request)
+    assert lines.admin("replace_seat", request) == result
+    assert calls == [proposal]
+    lines.maintain()
+    assert call(lines, peer, "sync")
+    assert takeover(lines, successor)["handoff_accepted"]
+    record = lines.export(lid)
+    assert sum(e["action"] == "replace" for e in record["seat_events"]) == 1
+    assert sum(m["kind"] == "handoff" for m in record["messages"]) == 1
 
 
 def test_managed_replacement_rolls_back_with_directory_and_retries(isolated_account, monkeypatch):

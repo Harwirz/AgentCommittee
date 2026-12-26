@@ -129,14 +129,10 @@ class Library:
         path = self.prepare(lid)
         path.touch(exist_ok=False)
         team = self._team(path, seed)
-        with team.store.transaction() as db:
-            db.execute("ATTACH DATABASE ? AS directory", (str(self.primary.store.path),))
+        with team.store.transaction(directory=self.primary.store.path) as db:
             db.execute("UPDATE line_slot SET id=?", (lid,))
             db.execute("INSERT INTO directory.line_index(id,seed) VALUES (?,?)", (lid, seed))
         return team
-
-    def attach(self, db):
-        db.execute("ATTACH DATABASE ? AS directory", (str(self.primary.store.path),))
 
     def update(self, db, action, lid):
         """One SQLite transaction covers the record, chair receipt and index."""

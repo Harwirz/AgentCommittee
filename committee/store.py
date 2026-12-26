@@ -129,12 +129,18 @@ class Store:
                 )
 
     @contextmanager
-    def transaction(self, *, write=True):
+    def transaction(self, *, write=True, directory: Path | None = None):
         db = sqlite3.connect(self.path, timeout=5, isolation_level=None)
         db.create_function("committee_now", 0, self.clock)
         db.row_factory = sqlite3.Row
         try:
             db.execute("PRAGMA foreign_keys=ON")
+            if directory is not None:
+                # BEGIN IMMEDIATE reserves only the databases already attached.
+                # A later ATTACH lets maintenance take the directory write lock
+                # between reading a proposal and recording the chair's decision.
+                require(directory.is_file(), "storage", "找不到连线索引。")
+                db.execute("ATTACH DATABASE ? AS directory", (str(directory),))
             db.execute("BEGIN IMMEDIATE" if write else "BEGIN")
             yield db
             db.commit()

@@ -16,6 +16,9 @@
         "sync": {
           "eager": true
         },
+        "get_rules": {
+          "eager": true
+        },
         "read_inbox": {
           "eager": true
         },

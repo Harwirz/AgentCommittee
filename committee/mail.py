@@ -127,17 +127,21 @@ def expire(db, now, receipt_seconds):
         AND message_id IN (SELECT id FROM messages WHERE expires<=?)""",
         (now,),
     ).rowcount
-    # Codex can legitimately spend the whole receipt window on its prior turn.
-    # Only mark queue or stream submissions whose body has NEVER been claimed.
-    # Restart, interruption, failed delivery and stale-task paths do not qualify.
+    # A busy chat can outlast the receipt window. Sidecar gets this exception
+    # only for the current handoff number, never for ordinary work. A failure,
+    # interrupted delivery or previous claim cannot qualify.
     db.execute(
         """UPDATE native_wakes SET status=CASE status
               WHEN 'in_turn' THEN 'turn_late' WHEN 'pushed' THEN 'push_late'
               ELSE 'awaiting_read' END
            WHERE (message_id,recipient,position) IN (
              SELECT d.message_id,d.recipient,d.position FROM delivery d
-             JOIN members m ON m.id=d.recipient AND m.adapter='codex'
+             JOIN members m ON m.id=d.recipient
              WHERE d.state='delivering' AND d.claimed_at IS NULL AND d.notified_at<=?
+               AND (m.adapter='codex' OR (m.adapter='antigravity' AND EXISTS (
+                 SELECT 1 FROM seat_terms s WHERE s.member=d.recipient
+                   AND s.status='waiting' AND s.reminder=d.message_id
+               )))
            ) AND status IN ('sent','in_turn','pushed')""",
         (now - receipt_seconds,),
     )
@@ -157,7 +161,7 @@ def claim(db, actor, after, limit, now, only=None):
     late = None
     # Only a verified native identity includes linked_at. A ticket returns a
     # bare members row and cannot use this path.
-    linked_at = dict(actor).get("linked_at") if only and actor["adapter"] == "codex" else None
+    linked_at = dict(actor).get("linked_at") if only else None
     if linked_at is not None:
         late = db.execute(
             """SELECT d.position FROM delivery d JOIN native_wakes w

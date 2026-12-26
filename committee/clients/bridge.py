@@ -21,6 +21,11 @@ from committee.clients import codex_route, desktop
 from committee.errors import Rejected, require
 from committee.store import digest, encode
 
+# A busy top-level chat can start its next invocation after the default five-minute
+# receipt deadline. This local hint only explains a number. The server separately
+# verifies the live seat, delivery position and eligibility on every actual read.
+HINT_SECONDS = 600
+
 
 def _write(path, data):
     tmp = path.with_suffix("." + secrets.token_hex(8) + ".tmp")
@@ -192,7 +197,7 @@ def send_number(api, directory, address, number):
     # Only the number crosses agentapi. A short-lived local hint gives the
     # official hook an instruction format without reading the user's message.
     marker = directory / ("hint-" + digest(address) + ".json")
-    _write(marker, encode({"id": number, "expires": int(time.time()) + 120}).encode())
+    _write(marker, encode({"id": number, "expires": int(time.time()) + HINT_SECONDS}).encode())
     result = wake.transmit(api, ["send-message", address, number])
     if not result:
         marker.unlink(missing_ok=True)
@@ -210,7 +215,7 @@ def hint(settings, directory, event):
         return {}
     packet = json.loads(marker.read_bytes())
     marker.unlink()
-    if not 0 <= packet["expires"] - time.time() <= 120:
+    if not 0 <= packet["expires"] - time.time() <= HINT_SECONDS:
         return {}
     text = wake.reminder(settings.project_id, packet["id"])
     return {
@@ -218,6 +223,7 @@ def hint(settings, directory, event):
             {
                 "systemMessage": {
                     "systemMessage": "仅在本轮为以下编号的 Sidecar 通知时使用此规则，其他输入忽略。"
+                    "没有对应消息就停止。若为交接提醒，先确认收件，再用 sync 阅读并核对交接，勿自动执行旧任务。"
                     + text
                 }
             }

@@ -1,4 +1,4 @@
-import {$,esc,pretty,label,expectedSeats,button,mini,roster,opt,done,date,issueList,jobs,bindingState,wakeInfo,pendingWork,workLabel} from './views.js';
+import {$,esc,pretty,label,termName,expectedSeats,button,mini,roster,opt,done,date,issueList,jobs,bindingState,wakeInfo,pendingWork,workLabel} from './views.js';
 
 function input(text,name,value='',size=300) {
   return `<label>${text}<input name="${name}" maxlength="${size}" value="${esc(value)}" required></label>`;
@@ -95,7 +95,7 @@ function memberData(m,s) {
   const checks=test?`<div class="note">本代联调 · ${date(test.started_at)}<br>
     发信 ${test.sent?'已匹配':'待核对'} · 确认 ${test.acked?'已收到':'待核对'} · 回复 ${test.replied?'已匹配':'待核对'}<br>
     <code>M0-TX-${test.tx}</code> · <code>M0-ACK-${test.rx}</code><br>仍需组长目视确认原窗口和干扰窗口。</div>`:'';
-  return `<article class="record"><div class="titleLine"><h3>${pretty(m.agent_id)} · ${esc(c.label)}</h3>
+  return `<article class="record"><div class="titleLine"><h3>${m.agent_id===m.adapter?esc(c.label):pretty(m.agent_id)+' · '+esc(c.label)}</h3>
     <span class="badge">${bindingState(m,s.now)}</span></div>
         <p>${m.target_model?'目标模型 '+esc(m.target_model)+' · ':''}实际模型${esc(m.actual_model)}<br>推理强度 ${esc(m.effort)} · ${esc(m.role)}</p>
     <p>${m.native?'原聊天身份 '+(m.native.verified_at?'已核实':'待首次调用核实'):(c.simulation?'模拟收发 ':'本代手动收发 ')+mode(c.verified_receipt||matched)} · 自动通知 ${esc(wake.title)}<br>
@@ -105,18 +105,36 @@ function memberData(m,s) {
     ${wake.note?`<p class="warning">${esc(wake.note)}</p>`:''}
     ${m.native&&m.counts.uncertain?'<p class="warning">有投递待核实，已暂停后续自动通知。请在未决事项中查看。</p>':''}
     ${c.number_wake?'<p class="note">自动唤醒需要启用官方 Sidecar。只发送编号，收件后单独确认。</p>':''}
-    <p>绑定 ${esc(m.binding_id||'无')} · 第 ${m.generation} 代<br>最近活动 ${date(m.last_seen)}
+    <p>绑定 ${esc(m.binding_id||'无')} · 绑定版本 ${m.generation}<br>最近活动 ${date(m.last_seen)}
     ${m.native?'<br>最近核实原聊天 '+date(m.native.verified_at)+'<br>最近尝试通知 '+date(m.native.last_wake):m.binding_id&&m.ticket_until>s.now?'<br>凭证有效期至 '+date(m.ticket_until):''}</p>
     <p>${m.control==='team'?'团队协作':'已接管 · '+date(m.held_at)} · 控制代次 ${m.epoch}</p>
-    ${checks}
-    <div class="row wrap">
-    ${m.native?button('unlinkNative','临时断开','',m.agent_id,'dangerText'):c.simulation?'':button('linkNative','连接原聊天','link',m.agent_id,'primary')}
-    ${m.binding_id&&!c.simulation&&m.has_seat?button('replaceSeat','更换对话','link',m.agent_id)+button('releaseSeat','单端解绑','',m.agent_id,'dangerText'):''}
-    ${c.simulation||m.native||m.binding_id||s.line.vacant?.includes(m.agent_id)?'':button('probe','收发联调','signal',m.agent_id)}
-    ${m.binding_id && !m.native && !c.simulation && m.control==='team'?button('entry','本轮收件','copy',m.agent_id):''}
-    ${m.native||m.binding_id||s.line.vacant?.includes(m.agent_id)?'':button('pair','旧版票据配对','link',m.agent_id)}
-    ${button('prompt','复制收件提示','copy',m.agent_id)}
-    </div></article>`;
+    ${checks}</article>`;
+}
+
+function memberMenu(s,m,diagnostic){
+  const id=m.agent_id, native=m.native, simulation=m.capabilities.simulation;
+  const term=s.seat_terms?.find(t=>t.member===id);
+  const vacancy=term?.status==='vacant', pending=term?.status==='waiting';
+  const seat=m.binding_id&&m.has_seat&&!simulation;
+  const sidecar=m.adapter==='antigravity'&&native?.auto;
+  const route=sidecar?(s.wake_channels?.antigravity?'通知组件在线':'通知组件尚未连接'):wakeInfo(m).title;
+  const state=m.control!=='team'?'已接管':vacancy?'空席 · 等待接任':pending&&!native?'待恢复原对话':
+    native?.auto&&!pending?route:bindingState(m,s.now);
+  const who=[label(id),termName(s,id,m.generation)].filter(Boolean).join(' ');
+  return panel(who,`<div><h3 class="wrapName">${esc(s.line.name)}${m.suffix?' · …'+esc(m.suffix):''}</h3>
+    <small>${state}${sidecar&&pending?' · '+route:''}</small></div>
+    <div class="lineMenu">
+    ${seat?button('replaceSeat','更换对话','refresh',id):''}
+    ${term?button('seatInbox','查看交接','inbox',id):''}
+    ${!native&&!simulation?button('linkNative',m.binding_id?'恢复原对话':'连接原聊天','link',id):''}
+    ${!pending&&m.binding_id&&!native&&!simulation&&m.control==='team'?button('entry','本轮收件','copy',id):''}
+    ${!vacancy&&!pending?button('prompt','复制收件提示','copy',id):''}
+    ${simulation||native||m.binding_id||vacancy?'':button('probe','收发联调','signal',id)}
+    ${native||m.binding_id||vacancy?'':button('pair','旧版票据配对','link',id)}
+    ${native?button('unlinkNative','临时断开','pause',id):''}
+    ${seat?button('releaseSeat','单端解绑','logout',id,'dangerText'):''}
+    </div>
+    <details class="directPair"><summary>连接诊断</summary><div class="modalBody">${diagnostic}</div></details>`);
 }
 
 export function diagnostics(s,member=null) {
@@ -125,8 +143,9 @@ export function diagnostics(s,member=null) {
     ${(!member||member.adapter==='codex')?button('wakePrompt','复制 Codex 唤醒检查指令','copy'):''}
     ${(!member||member.adapter==='codex')?'<p class="note">换聊天前，可在候选 Codex 聊天里检查本机能否定位它。不会更改已有连线或发出测试消息。</p>':''}
     <p class="note">用插件发起连线，或在成员卡片填入原聊天 ID。默认排到下一轮，Codex 可选本轮收件。未确认的投递不会自动重发。</p>`;
-  return panel(member?'成员接入管理':'连接诊断',intro+(member?[member]:s.members).map(m=>memberData(m,s)).join('')+
-    `<small>任务超时 ${s.limits.timeout_minutes} 分钟 · 回执期限 ${s.limits.receipt_seconds} 秒 · 最大委派深度 ${s.limits.max_depth}</small>`);
+  const limits=`<small>任务超时 ${s.limits.timeout_minutes} 分钟 · 回执期限 ${s.limits.receipt_seconds} 秒 · 最大委派深度 ${s.limits.max_depth}</small>`;
+  if(member) return memberMenu(s,member,intro+memberData(member,s)+limits);
+  return panel('连接诊断',intro+s.members.map(m=>memberData(m,s)).join('')+limits);
 }
 
 export function reviewEntry(s,id,send) {

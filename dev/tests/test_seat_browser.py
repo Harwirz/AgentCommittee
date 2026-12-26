@@ -4,6 +4,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from committee import wake
 from committee.clients import desktop
 from committee.errors import Rejected
 from dev.tests import test_browser
@@ -17,8 +18,13 @@ browser = test_browser.browser
 
 
 @pytest.fixture
-def console(browser, tmp_path, monkeypatch):
-    driver = SimpleNamespace(channels=lambda: {}, tick=lambda: None, close=lambda: None)
+def channels():
+    return {"antigravity": False}
+
+
+@pytest.fixture
+def console(browser, tmp_path, monkeypatch, channels):
+    driver = SimpleNamespace(channels=channels.copy, tick=lambda: None, close=lambda: None)
     with serve(tmp_path / "seats.db", managed=True, driver=driver) as (team, leader):
         a, b = endpoint("codex"), endpoint("antigravity")
         request = fields(
@@ -169,6 +175,10 @@ def test_mobile_releases_one_seat_and_reuses_original_line(console):
     dialog.locator("input[name=confirm]").check()
     dialog.locator("#editor [type=submit]").click()
     dialog.wait_for(state="hidden")
+    assert page.locator("#right [data-act=copyJoin]").count() == 1
+    page.click("#members [data-act=member][data-id=antigravity]")
+    assert not dialog.locator("[data-act=prompt],[data-act=entry]").count()
+    page.keyboard.press("Escape")
     with pytest.raises(Rejected):
         call(channel, b, "sync")
     pending = call(channel, a, "send_message", to=b.source, body="空席期间的文件")["message_id"]
@@ -179,6 +189,7 @@ def test_mobile_releases_one_seat_and_reuses_original_line(console):
     c = endpoint("antigravity")
     card = propose(c, replace=False)
     dialog.locator(".seatPrompt").filter(has_text="只核对第 4 版").wait_for()
+    assert "自动通知已关闭" in dialog.inner_text()
     dialog.locator("#editor [type=submit]").click()
     card.wait_for(state="detached")
     assert page.locator("#lines [aria-current=page]").get_attribute("data-id") == lid
@@ -194,6 +205,83 @@ def test_mobile_releases_one_seat_and_reuses_original_line(console):
     assert not channel.state()["seat_mail"]
     assert not call(channel, c, "read_inbox", only=pending)["messages"]
     assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+
+
+@pytest.mark.parametrize("online", [False, True], ids=["offline", "connected"])
+def test_antigravity_handoff_distinguishes_notice_from_acceptance(console, channels, online):
+    page, team, _, codex, old, propose = console
+    new = endpoint(old.source)
+    channels["antigravity"] = online
+    team.admin("set_wake", fields(**member_info(team, old.source), auto=True))
+    peer = member_info(team, codex.source)
+    dialog = page.locator("#dialog")
+    card = page.locator("#members .member").filter(has_text="Antigravity")
+    assert not card.locator("[data-act=replaceSeat]").count()
+    card.locator("[data-act=member]").click()
+    dialog.locator("[data-act=replaceSeat]").click()
+    assert "顶层对话" in dialog.inner_text()
+    assert "Research" in dialog.inner_text()
+    page.keyboard.press("Escape")
+    propose(new, replace=True)
+    assert "Codex 保持连接" in dialog.inner_text()
+    assert ("通知组件在线" if online else "通知组件尚未连接") in dialog.inner_text()
+    dialog.locator("textarea[name=summary]").fill("只检查新草案")
+    dialog.get_by_role("button", name="确认更换并提醒").click()
+    dialog.wait_for(state="hidden")
+    [notice] = team.state()["messages"]
+    assert notice["kind"] == "handoff" and notice["audience"] == new.source
+    message = page.locator(f'#feed [data-message="{notice["id"]}"]')
+    assert "Antigravity 委员2" in card.inner_text()
+    assert not card.locator("[data-act=turnMode],[data-act=seatInbox]").count()
+    card.locator("[data-act=member]").click()
+    assert not dialog.locator("[data-act=prompt],[data-act=entry]").count()
+    assert ("通知组件在线" if online else "通知组件尚未连接") in dialog.inner_text()
+    assert "通知不可用" not in dialog.inner_text()
+    assert not dialog.locator(".endpoint").is_visible()
+    dialog.get_by_text("连接诊断", exact=True).click()
+    assert dialog.locator(".endpoint").is_visible()
+    page.keyboard.press("Escape")
+    if online:
+        entry = wake.reserve(team, new.source)
+        assert entry.target == new.target and entry.message_id == notice["id"]
+        wake.finish(team, entry, True)
+        card.get_by_text("编号已提交，待领取", exact=True).wait_for()
+        message.locator("[data-act=delivery]").click()
+        dialog.get_by_text("通知组件已提交编号", exact=False).wait_for()
+        assert "Codex" not in dialog.inner_text()
+        assert call(team, new, "read_inbox", only=notice["id"])["messages"]
+        card.get_by_text("提醒已领取", exact=False).wait_for()
+        call(team, new, "ack_message", message_id=notice["id"])
+        dialog.get_by_text("新对话已确认收件", exact=False).wait_for()
+        page.keyboard.press("Escape")
+        card.get_by_text("已收件 · 待确认交接", exact=True).wait_for()
+    else:
+        card.get_by_text("通知未连接 · 提醒排队中").wait_for()
+        assert not page.locator("#manual").is_visible()
+        message.locator("[data-act=delivery]").click()
+        assert "交接确认指令" in dialog.inner_text()
+        page.keyboard.press("Escape")
+        channels["antigravity"] = True
+        card.get_by_text("交接提醒已入队", exact=True).wait_for()
+        channels["antigravity"] = False
+        card.get_by_text("通知未连接 · 提醒排队中").wait_for()
+    card.locator("[data-act=acceptInfo]").click()
+    [term] = team.state()["seat_terms"]
+    prompt = dialog.locator(".seatPrompt").inner_text()
+    assert "Research" in prompt and "Antigravity" in prompt
+    assert term["handoff_id"][-8:] in prompt and term["handoff_id"] not in prompt
+    assert new.target[-8:] in dialog.inner_text() and new.target not in page.content()
+    assert "只检查新草案" not in prompt
+    page.keyboard.press("Escape")
+    takeover(team, new)
+    card.locator("[data-act=acceptInfo]").wait_for(state="hidden")
+    assert member_info(team, codex.source) == peer
+    assert not card.locator("[data-act=seatInbox]").count()
+    card.locator("[data-act=member]").click()
+    dialog.locator("[data-act=seatInbox]").click()
+    assert "已确认交接" in dialog.inner_text() and "只检查新草案" in dialog.inner_text()
+    assert not wake.reserve(team, new.source)
+    assert not call(team, new, "read_inbox", only=notice["id"])["messages"]
 
 
 def test_inflight_seat_cannot_be_released_from_console(console):
@@ -246,7 +334,8 @@ def test_simple_switch_shows_queue_and_sends_one_reminder(console):
     page, channel, _, a, b, propose = console
     new = endpoint(a.source)
     channel.admin("set_wake", fields(**member_info(channel, a.source), auto=True))
-    page.locator("#members [data-act=replaceSeat][data-id=codex]").click()
+    page.locator("#members [data-act=member][data-id=codex]").click()
+    page.locator("#dialog [data-act=replaceSeat]").click()
     dialog = page.locator("#dialog")
     assert "接替" in dialog.inner_text() and "replace=true" not in dialog.inner_text()
     page.keyboard.press("Escape")

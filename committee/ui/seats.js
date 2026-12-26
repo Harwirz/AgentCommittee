@@ -10,13 +10,19 @@ const short = text => text.length>76?text.slice(0,76)+'…':text;
 const suffix = value => value?'…'+esc(value):'尾号未记录';
 
 export function instructions(s,id,accept=false){
+  const member=s.members.find(m=>m.agent_id===id);
+  const handoff=role(s,id);
+  if(accept&&(!member?.native||member.control!=='team'||handoff?.status!=='waiting'))
+    throw Error('交接状态已变化，请核对当前席位。');
+  const where=member?.adapter==='antigravity'?'Antigravity 顶层对话':pretty(id)+' 对话';
   const text=accept
-    ? '用 committee 阅读并确认本次交接。先核对准则和待办，仅汇报接手情况，不执行旧任务。'
+    ? '用 committee 同步『'+s.line.name+'』的 '+label(id)+' 席位。仅当待确认的交接编号尾号为 '+
+      handoff.handoff_id.slice(-8)+' 时，核对准则和交接后确认。只汇报接手情况，不执行旧任务。'
     : '用 committee 申请接替『'+s.line.name+'』的 '+label(id)+' 席位，等待组长确认。';
   panel(accept?'手动确认交接':'更换 '+label(id)+' 对话',
-    `<p>${accept?'若新对话还没有确认交接，把这句话发给它。':'把这句话发给新的 '+pretty(id)+' 对话。'}</p>
+    `<p>把这句话发给新的 ${where}${accept?'（'+suffix(member.suffix)+'）':''}。</p>
     <code class="seatPrompt">${esc(text)}</code>
-    <p class="note">${accept?'确认后才开始收取新工作。':'在左侧「接替申请」核对两个对话的尾号。确认前原对话照常工作，另一侧无需重连。'}</p>`,
+    <p class="note">${accept?'无须重新申请。交接确认后才会派发新工作。':'在左侧「接替申请」核对新旧尾号。确认前原对话照常工作，另一侧无需重连。'}</p>`,
     '复制指令',async()=>{await navigator.clipboard.writeText(text);});
 }
 
@@ -54,7 +60,9 @@ function referencePicker(s,id){
 function routeHint(s,m,p,enabled){
   if(!enabled) return '自动通知已关闭。换好后请复制交接指令，发给新对话。';
   if(s.paused) return '当前已暂停。恢复派发后再提醒新对话。';
-  if(m.adapter!=='codex') return '通过 Antigravity 通知组件提醒新对话确认交接。';
+  if(m.adapter==='antigravity') return s.wake_channels?.antigravity
+    ? '通知组件在线，将向新对话发送交接编号。'
+    : '通知组件尚未连接。提醒会排队，也可复制指令手动确认。';
   if(!s.line.prefer_direct) return '沿用「仅排队」，交接提醒将在下一轮送达。';
   return p.turn_waiting?'新对话本轮在线，优先在本轮提醒它确认交接。':
     '新对话暂未接入本轮，提醒将进入它的队列。';
@@ -143,7 +151,7 @@ export function inbox(s,id,send){
   const items=(s.seat_mail||[]).filter(x=>x.recipient===id).map(x=>s.messages.find(msg=>msg.id===x.message_id)).filter(Boolean);
   const status={vacant:'等待接任',waiting:'待确认交接',active:'已确认交接'};
   panel('交接 · '+label(id),`<div class="titleLine"><b>${status[entry?.status]||'交接记录'}</b>
-    ${entry?.status==='waiting'&&s.line.ended==null?button('acceptInfo','查看确认指令','copy',id,'small'):''}</div>
+    ${entry?.status==='waiting'&&m.native&&m.control==='team'&&s.line.ended==null?button('acceptInfo','查看确认指令','copy',id,'small'):''}</div>
     ${entry?`<p class="seatPrompt">${esc(entry.summary||'未填写交接摘要')}</p>${referenceDetails(s,entry)}`:''}
     <h3>待处理消息 · ${items.length}</h3>
     ${items.map(msg=>`<article class="record"><div class="titleLine"><b>#${msg.seq} · ${pretty(msg.sender)}</b><small>${date(msg.sent_at)}</small></div>

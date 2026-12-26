@@ -393,8 +393,8 @@ async function act(action,id) {
     }
     case 'seatInbox': return inbox(state,id,send);
     case 'approveLink':
-      // The candidate's live turn may have ended since the invitation arrived.
-      if(state.link_requests.some(p=>p.id===id&&p.targets.some(t=>t.agent_id==='codex'))) await refresh();
+      // Both a live Codex turn and an Antigravity heartbeat can change while the chair waits.
+      await refresh();
       return approve(state,id,send,async (line,request,submit)=>{
       if(state.line.id!==line) await selectLine(line);
       const current=state.link_requests.find(p=>p.id===request.id);

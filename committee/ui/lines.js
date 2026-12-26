@@ -91,7 +91,7 @@ export function renderLines(s){
   info.innerHTML=line.empty?'':`<div class="sideHeading"><h2>连线信息</h2>${mini('lineMenu','管理当前连线','more',line.id)}</div>
     <div class="lineTitle">${esc(line.name)}${mini('renameLine','重命名','edit',line.id)}</div>
     <small>${tally(line)}</small>
-    ${s.library&&!closed&&line.bound.length<s.members.length?button('copyJoin','复制接入指令','copy','','small copyJoin'):''}
+    ${s.library&&!closed&&line.bound.length+(line.vacant?.length||0)<s.members.length?button('copyJoin','复制接入指令','copy','','small copyJoin'):''}
     ${closed?`<div class="pastMembers">${s.members.map(m=>pretty(m.agent_id)).join('  /  ')}</div>
     <div class="datePair"><span>${line.source==='line'?'创建时间':'首条记录'}</span>${date(line.created)}</div>
     <div class="datePair"><span>${line.source==='line'?'解绑时间':'末条记录'}</span>${date(line.ended)}</div>
@@ -211,7 +211,18 @@ export function deliveryDetails(s,id){
 
 function deliveryHint(s,d) {
   if(receiptLabel(s,d)==='待交接') return '旧积压或对前任的回复。组长可在成员栏的「交接」中选择是否交给接任对话。';
-  if(s.line.ended!=null||!s.members.some(m=>m.agent_id===d.recipient&&m.adapter==='codex')) return '';
+  if(s.line.ended!=null) return '';
+  const adapter=s.members.find(m=>m.agent_id===d.recipient)?.adapter;
+  const pending=s.seat_terms?.some(t=>t.member===d.recipient&&t.status==='waiting'&&t.reminder===d.message_id);
+  if(pending&&d.state==='acked') return '新对话已确认收件，仍需核对并确认交接。';
+  if(adapter==='antigravity'){
+    if(d.state==='delivering'&&d.wake_status==='sent') return '通知组件已提交编号，原对话尚未领取。请勿重复发送。';
+    if(pending&&d.state==='queued'&&!s.wake_channels?.antigravity) return '通知组件尚未连接。可在成员卡查看交接确认指令，发给新的顶层对话。';
+    if(pending&&d.state==='uncertain'&&d.wake_status==='awaiting_read')
+      return '新对话尚未领取。绑定和控制状态未变时仍能按原编号领取一次，也可手动确认交接。';
+    return '';
+  }
+  if(adapter!=='codex') return '';
   if(d.state==='delivering'&&d.wake_status==='pushed')
     return '已向原聊天的当前轮推送编号。领取和确认以后续回执为准。';
   if(d.state==='delivering'&&d.wake_status==='in_turn')

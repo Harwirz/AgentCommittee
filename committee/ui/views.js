@@ -16,8 +16,12 @@ export function receiptLabel(s,d){
   if(s.line.ended!=null&&d.state==='queued') return '未送达';
   if(d.state==='delivering'&&d.wake_status==='pushed') return '已推送当前轮';
   if(d.state==='delivering'&&d.wake_status==='in_turn') return '已通知当前轮';
-  if(d.state==='delivering'&&d.wake_status==='sent'&&s.members.some(m=>m.agent_id===d.recipient&&m.adapter==='codex'))
-    return '已进入 Codex 提示队列';
+  if(d.state==='delivering'&&d.wake_status==='sent') {
+    const adapter=s.members.find(m=>m.agent_id===d.recipient)?.adapter;
+    if(adapter==='codex') return '已进入 Codex 提示队列';
+    if(adapter==='antigravity') return '编号已提交，待领取';
+  }
+  if(d.state==='acked'&&s.seat_terms?.some(t=>t.member===d.recipient&&t.reminder===d.message_id)) return '已确认收件';
   if(d.state==='uncertain'&&['awaiting_read','turn_late','push_late'].includes(d.wake_status)) return '原聊天尚未领取';
   return receipts[d.state];
 }
@@ -90,6 +94,7 @@ export function bindingState(m,now) {
     if (m.native.status==='limit') return '已达到唤醒上限';
     if (m.native.status==='address') return '请重新核对会话';
     if (m.counts.uncertain) return '已绑定 · 投递待核实';
+    if (m.native.awaiting_handoff) return '已接入 · 待确认交接';
     if (m.native.auto && !wakeInfo(m).ready) return wakeInfo(m).checking?'已绑定 · 检查中':'已绑定 · 通知不可用';
     if (!m.native.verified_at) return '已登记 · 待首次收发';
     return m.native.auto?'已连线 · 自动通知':'已连线 · 主动收件';
@@ -117,11 +122,24 @@ function turnButton(n,id) {
     (n.turn_connected?' · 本轮已接入，待交接':' · 待交接'):n.turn_active?' · 本轮已接入':' · 当前走队列';
   return button('turnMode',`收件方式 · ${mode}${phase}`,'',id,'linkRow offerLink');
 }
-function noticeState(status) {
+function noticeState(status,adapter) {
   if(status==='pushed') return '已推送当前轮，等待原聊天领取。';
   if(status==='in_turn') return '已向当前轮提示编号，等原聊天领取。';
-  if(status==='sent') return '提示已进入 Codex 队列。等当前轮结束后自动查收，通常无需点「引导」。';
+  if(status==='sent'&&adapter==='antigravity') return '编号已提交，等待原对话领取。';
+  if(status==='sent'&&adapter==='codex') return '提示已进入 Codex 队列。等当前轮结束后自动查收，通常无需点「引导」。';
   return '正在投递，等原聊天确认收件。';
+}
+function handoffState(s,m,reminder){
+  if(!m.native) return '待恢复原对话';
+  if(!reminder||reminder.state==='invalid') return '待手动确认交接';
+  if(reminder.state==='acked') return '已收件 · 待确认交接';
+  if(reminder.state==='claimed') return '提醒已领取 · 待确认交接';
+  if(reminder.state==='uncertain') return '交接提醒待核实';
+  if(reminder.state==='delivering') return receiptLabel(s,reminder);
+  if(!m.native.auto) return '待手动确认交接';
+  if(s.paused) return '派发暂停 · 待交接';
+  if(m.adapter==='antigravity'&&!s.wake_channels?.antigravity) return '通知未连接 · 提醒排队中';
+  return '交接提醒已入队';
 }
 // An initial pairing has no predecessor. A deliberately vacated seat still does.
 export const expectedSeats = (s,to='all') => Object.fromEntries(s.members
@@ -143,9 +161,10 @@ export function termName(s,id,generation){
 
 function memberCard(m,s) {
   const id=m.agent_id, held=m.control!=='team', canRead=!!m.native?.verified_at || m.binding_id&&m.ticket_until>s.now;
-  const inflight=m.adapter==='codex'&&s.deliveries.find(d=>d.recipient===id&&['delivering','uncertain'].includes(d.state));
+  const inflight=s.deliveries.find(d=>d.recipient===id&&['delivering','uncertain'].includes(d.state));
   const wake=wakeInfo(m);
   const term=s.seat_terms?.find(t=>t.member===id);
+  const waiting=term?.status==='waiting';
   const reminder=term?.reminder && s.deliveries.find(d=>d.message_id===term.reminder&&d.recipient===id);
   const heldMail=(s.seat_mail||[]).filter(x=>x.recipient===id).length;
   const warn=m.native && (m.counts.uncertain || wake.note);
@@ -161,32 +180,30 @@ function memberCard(m,s) {
       <span class="count" title="待收件数">${icon('inbox')} ${m.counts.queued||0}</span>
     </div>
     <div class="availability">
-      <span class="light ${held||warn?'amber':canRead?'':'gray'}"></span>
-      <span>${held?'已接管':term?.status==='waiting'?'已接入 · 待确认交接':term?.status==='vacant'?'空席 · 等待接任':bindingState(m,s.now)}</span><small data-seen="${m.last_seen||''}" title="${date(m.last_seen)}">${relative(s.now,m.last_seen)}</small>
+      <span class="light ${held||warn||waiting?'amber':canRead?'':'gray'}"></span>
+      <span>${held?'已接管':waiting?handoffState(s,m,reminder):term?.status==='vacant'?'空席 · 等待接任':bindingState(m,s.now)}</span><small data-seen="${m.last_seen||''}" title="${date(m.last_seen)}">${relative(s.now,m.last_seen)}</small>
     </div>
     ${held?`<p class="warning">已停止新派发，原有工作需另行核实。${m.resume_requested?'已申请恢复。':''}</p>`:''}
     ${!held&&wake.note?`<p class="warning">${esc(wake.note)}</p>`:''}
-    ${!held&&direct&&m.counts.uncertain?`<p class="warning">${inflight?.wake_status==='awaiting_read'?'提示已排队较久，后续通知暂停。请检查原聊天状态，勿重复发送。':'上次投递待核实，后续通知暂停。不会自动重发。'}</p>`:''}
-    ${!held&&direct&&m.counts.delivering?`<p class="note">${noticeState(inflight?.wake_status)}</p>`:''}
+    ${!held&&!waiting&&direct&&m.counts.uncertain?`<p class="warning">${inflight?.wake_status==='awaiting_read'?'提示已排队较久，后续通知暂停。请检查原聊天状态，勿重复发送。':'上次投递待核实，后续通知暂停。不会自动重发。'}</p>`:''}
+    ${!held&&!waiting&&direct&&m.counts.delivering?`<p class="note">${noticeState(inflight?.wake_status,m.adapter)}</p>`:''}
     ${m.entry_pending?`<p class="note">${m.review_entry?'已生成复核指令，等待原聊天提交结论':'已生成指令，原聊天尚未同步'}。${time(m.ticket_until)} 前有效。若正在处理，请勿重复生成。</p>`:
-       !held && !warn && !wake.checking && term?.status!=='waiting' && m.counts.queued && dispatch[timing]?`<p class="note">${dispatch[timing]}</p>`:''}
+       !held && !warn && !wake.checking && !waiting && m.counts.queued && dispatch[timing]?`<p class="note">${dispatch[timing]}</p>`:''}
     ${pending.length && (!term||term.status==='active') ? button('task',`${pending.length} 项待办 · ${status[pending[0].state]}`,'list',pending[0].id,'linkRow workPending'):''}
-    ${term?.status==='waiting'&&reminder&&['queued','acked','claimed'].includes(reminder.state)?
-      `<p class="note">交接提醒 · ${receiptLabel(s,reminder)}，等待新对话确认</p>`:''}
-    ${term?.status==='waiting'?button('acceptInfo',reminder?'仍未确认？查看手动指令':'查看交接确认指令','copy',id,'linkRow workPending'):''}
-    ${!held&&m.has_seat&&term?.status!=='waiting'?button('replaceSeat','更换对话','link',id,'linkRow'):''}
+    ${!held&&direct&&waiting?button('acceptInfo','查看交接确认指令','copy',id,'linkRow workPending'):''}
     ${term?.status==='vacant'?button('copyJoin','复制接入指令','copy',id,'linkRow workPending'):''}
-    ${term?button('seatInbox',heldMail?'交接 · '+heldMail+' 条待处理':'查看交接摘要','inbox',id,'linkRow'):''}
+    ${heldMail?button('seatInbox','交接 · '+heldMail+' 条待处理','inbox',id,'linkRow'):''}
     <div class="memberButtons">
       ${button(held?'resume':'hold',held?'恢复':'接管',held?'play':'pause',id,'small')}
       ${held?'':direct?button('toggleWake',direct.auto?'暂停唤醒':'开启唤醒',direct.auto?'pause':'play',id,'small'):
+        waiting?button('linkNative','恢复原对话','link',id,'small'):
         m.binding_id && !m.capabilities.simulation?button('entry','本轮收件','copy',id,'small'):
         m.binding_id?button('prompt','收件提示','copy',id,'small'):canLink?button('linkNative','连接原聊天','link',id,'small'):button('pair','配对','link',id,'small')}
       ${mini('member',label(id)+' 接入管理','more',id)}
     </div>
     ${held?'':turnButton(direct,id)}
     ${s.management&&m.adapter==='codex'?button('settings','项目直达设置','','codex','linkRow'):''}
-    ${!held&&!direct&&canLink&&m.binding_id?button('linkNative','连接原聊天','link',id,'linkRow offerLink'):''}
+    ${!held&&!waiting&&!direct&&canLink&&m.binding_id?button('linkNative','连接原聊天','link',id,'linkRow offerLink'):''}
   </article>`;
 }
 
