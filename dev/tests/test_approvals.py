@@ -94,7 +94,7 @@ def test_only_chair_can_decide_and_exactly_one_concurrent_decision_wins(group):
     mode(team)
     mid = a("send_message", to="all", body="竞争")["message_id"]
     data = fields(message_id=mid, approve=True)
-    with pytest.raises(Rejected, match="组长"):
+    with pytest.raises(Rejected, match="委员长"):
         team.admin("decide_message", data, operator=Principal("member", "codex"))
     with pytest.raises(Rejected):
         a("decide_message", message_id=mid, approve=True)

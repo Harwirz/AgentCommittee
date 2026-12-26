@@ -88,7 +88,7 @@ def key(directory: Path, *, create=False):
         path.chmod(0o600)
     secret = path.read_text(encoding="ascii").strip()
     if not secret.startswith("acl_") or len(secret) != 47:
-        raise ValueError("无效的组长凭据文件")
+        raise ValueError("无效的委员长凭据文件")
     return secret
 
 

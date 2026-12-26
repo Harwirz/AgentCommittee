@@ -5,7 +5,20 @@ import secrets
 import time
 from pathlib import Path
 
-from . import approvals, binding, control, handoff, mail, native, probe, rules, seats, tasks
+from . import (
+    approvals,
+    binding,
+    control,
+    groups,
+    handoff,
+    mail,
+    native,
+    probe,
+    routing,
+    rules,
+    seats,
+    tasks,
+)
 from .adapters import ADAPTERS, timing
 from .authority import OWNER, require_chair
 from .config import Settings
@@ -18,6 +31,15 @@ from .task_types import TASK_ADMIN, TASK_TOOLS
 
 ADMIN = COMMON_ADMIN | TASK_ADMIN
 TOOLS = COMMON_TOOLS | TASK_TOOLS
+NATIVE_WRITES = (set(TASK_TOOLS) - {"get_task"}) | {
+    "send_message",
+    "reply",
+    "hold_self",
+    "set_busy",
+    "request_resume",
+    "read_inbox",
+    "ack_message",
+}
 
 
 class Team:
@@ -50,6 +72,9 @@ class Team:
         fields = parse(registry, action, params)
         require(fields.pop("project_id") == self.settings.project_id, "project", "项目不匹配", 403)
         rid = fields.pop("request_id")
+        for key in ("expected_seats", "expected_heads", "expected_links", "to_type"):
+            if fields.get(key) is None:
+                fields.pop(key, None)  # Preserve request fingerprints from v1.4 clients.
         available = {k: v for k, v in fields.items() if k not in ("ticket", "code")}
         require(
             not re.search(r"ac[ptlwbn]_[A-Za-z0-9_-]{12,}", encode([rid, available])),
@@ -61,8 +86,6 @@ class Team:
 
     def admin(self, action, params, *, operator=OWNER, initialize_rules=False):
         rid, data = self._validate(ADMIN, action, params)
-        if data.get("expected_seats") is None:
-            data.pop("expected_seats", None)  # Preserve idempotency for older consoles.
         with self.store.transaction() as db:
             now = self.clock()
             principal = require_chair(
@@ -86,6 +109,8 @@ class Team:
                 ticket = handoff.entry_ticket(self._secret, self.settings.project_id, scoped_id)
 
             def execute():
+                if action in groups.MANAGEMENT:
+                    return groups.manage(db, now, action, data)
                 if action in native.ACTIONS:
                     return native.configure(self, db, now, action, data)
                 if action == "issue_entry":
@@ -96,6 +121,12 @@ class Team:
                     )
                     return handoff.issue(db, now, self.settings, data, ticket)
                 if action in {"issue_pair", "probe"}:
+                    if groups.expanded(db):
+                        require(
+                            not binding.member(db, data["agent_id"])["binding_id"],
+                            "linked",
+                            "已有绑定，请选择该委员的接线管理",
+                        )
                     require(
                         not seats.term(db, data["agent_id"]), "seat", "交接席位仅支持已核实的原聊天接入"
                     )
@@ -104,6 +135,7 @@ class Team:
                 if action == "issue_pair":
                     return binding.issue(db, data["agent_id"], code, now + self.settings.pair_seconds)
                 if action == "unbind":
+                    require(not groups.expanded(db), "choice", "请选择委员的单独解绑操作")
                     row = binding.member(db, data["agent_id"])
                     seats.log(
                         db,
@@ -122,18 +154,7 @@ class Team:
                     return control.admin(db, now, self.settings, action, data)
                 if action in TASK_ADMIN:
                     return tasks.Tasks(db, now, self.settings).admin(action, data)
-                post = data.copy()
-                expected = post.pop("expected_seats", None)
-                if expected is not None:
-                    require(
-                        all(
-                            binding.member(db, name)["generation"] == gen
-                            for name, gen in expected.items()
-                        ),
-                        "stale",
-                        "收件对话已变化，请刷新并重新核对草稿",
-                    )
-                return self._post(db, now, "leader", action, post)
+                return self._post(db, now, "leader", action, data)
 
             result = remember(db, principal, rid, [action, data], execute)
             self.store.changed(db)
@@ -148,20 +169,24 @@ class Team:
                 return {**result, "code": code}
             return result
 
-    def call(self, action, params, *, identity=None, expected_line=None):
+    def call(self, action, params, *, identity=None, expected_line=None, directory_team=None):
         if action == "connect":
             return native.connect(self, identity, params)
         if action == "disconnect":
-            return native.disconnect(self, identity, params)
+            return native.disconnect(self, identity, params, directory_team=directory_team)
         rid, data = self._validate(TOOLS, action, params)
+        expected_origin = data.pop("expected_origin", None)
         proof = data.pop("code" if action == "pair" else "ticket")
         direct = action != "pair" and proof in (None, native.NATIVE)
         if direct:
             require(identity is not None, "native_identity", "请连接原聊天或使用单次凭证", 401)
         initial_route = None
+        writing = direct and action in NATIVE_WRITES
+        primary = directory_team or self
+        directory = primary.store.path if writing and primary is not self else None
         stop = time.monotonic() + data.get("wait_seconds", 0)
         while True:
-            with self.store.transaction() as db:
+            with self.store.transaction(directory=directory) as db:
                 now = self.clock()
                 if expected_line:
                     require(
@@ -185,7 +210,8 @@ class Team:
                     if direct:
                         actor = native.authenticate(self, db, identity)
                         route = tuple(
-                            actor[k] for k in ("binding_id", "generation", "epoch", "linked_at")
+                            actor[k]
+                            for k in ("binding_id", "generation", "epoch", "linked_at", "link_revision")
                         )
                         require(
                             initial_route in (None, route), "control", "绑定或控制代次已变，请重新同步"
@@ -193,9 +219,23 @@ class Team:
                         initial_route = route
                     else:
                         actor = binding.authenticate(db, proof, now)
+                    if expected_origin is not None:
+                        require(
+                            expected_origin == routing.origin_id(db, actor),
+                            "stale",
+                            "发送方接线已变化，请重新同步",
+                        )
+                    if writing:
+                        routing.reserve_write(db, primary, bool(directory), identity, actor, rid)
+                        # A pending long poll keeps its original route guard. No
+                        # shared directory write lock on subsequent empty reads.
+                        writing = False
+                        directory = None
                     result = self._member_call(
                         db, now, actor, action, rid, data, time.monotonic() < stop, direct
                     )
+                    if action in ("sync", "list_members") and groups.expanded(db):
+                        result = {**result, "origin": routing.origin_id(db, actor)}
                 if result is not None:
                     if direct:
                         if (
@@ -214,6 +254,11 @@ class Team:
             time.sleep(min(0.2, max(0, stop - time.monotonic())))
 
     def _member_call(self, db, now, actor, action, rid, data, waiting, direct):
+        require(
+            not actor["link_paused"] or action == "ack_message",
+            "link_paused",
+            "委员长已暂停本委员接线，请等待恢复",
+        )
         control.gate(db, actor, action)
         seats.gate(db, actor, action, data, direct)
         handoff.check(db, actor, action, data)
@@ -222,10 +267,17 @@ class Team:
             return rules.receive(db, actor, now, explicit=True, known=data["known_revision"])
         if action == "sync":
             extra = seats.sync(db, actor, now, data["accept_handoff"], direct, data["include_handoff"])
+            if groups.expanded(db):
+                extra["member"] = groups.profile(actor, groups.offices(db))
             return {**control.sync(db, actor), **extra}
         if action == "get_task":
             return tasks.detail(db, data["task_id"], actor["id"])
         if action == "list_members":
+            if (
+                groups.expanded(db)
+                or db.execute("SELECT 1 FROM members WHERE alias_key IS NOT NULL").fetchone()
+            ):
+                return groups.directory(db, actor)
             return {
                 "members": [
                     {"agent_id": r["id"], "available": r["control"] == "team" and not r["pending_seat"]}
@@ -237,6 +289,10 @@ class Team:
         def execute():
             if direct:
                 rules.before_write(db, actor, action)
+            checked = set(data.get("expected_seats", {})) | set(data.get("expected_links", {}))
+            if checked and groups.expanded(db):
+                contacts = {m["agent_id"] for m in groups.directory(db, actor)["members"]}
+                require(checked <= contacts, "audience", "请核对可联系的委员", 403)
             if action == "read_inbox":
                 batch = mail.claim(db, actor, data["after"], data["limit"], now, data["only"])
                 if waiting and not batch["ids"]:
@@ -275,6 +331,7 @@ class Team:
             require(result["epoch"] == actor["epoch"], "control", "收件凭证所属控制代次已改变")
             messages = []
             for i, mid in enumerate(result["ids"]):
+                groups.require_retry(db, mid, actor["id"])
                 row = db.execute(
                     """SELECT m.*,d.position FROM messages m JOIN delivery d ON m.id=d.message_id
                     WHERE m.id=? AND d.recipient=? AND d.state IN ('claimed','acked')
@@ -294,7 +351,16 @@ class Team:
                         "version",
                         "任务已换版，请重新领取",
                     )
-                messages.append(dict(row))
+                item = dict(row)
+                if groups.expanded(db):
+                    routing.decorate(
+                        [item],
+                        db.execute(
+                            "SELECT * FROM message_routes WHERE message_id=? AND recipient=?",
+                            (mid, actor["id"]),
+                        ),
+                    )
+                messages.append(item)
             batch = {"cursor": result["cursor"], "messages": messages}
             if not messages:
                 batch["note"] = (
@@ -304,6 +370,13 @@ class Team:
         return result
 
     def _post(self, db, now, sender, action, data):
+        routing.check_expected(db, data)
+        routing.check_person(db, data)
+        data = {
+            k: v
+            for k, v in data.items()
+            if k not in ("expected_seats", "expected_heads", "expected_links")
+        }
         if action == "reply":
             to, task_id, version = mail.reply_target(db, sender, data["reply_to"], now)
             require(version == data["version"], "version", "需核对原消息版本")
@@ -319,11 +392,12 @@ class Team:
                 task_id=task_id,
                 version=version,
                 kind="reply",
+                to_type="member" if to not in {"leader", "all"} else None,
             )
         if data["task_id"]:
             task = tasks.current(db, data["task_id"], data["version"], sender)
             require(
-                not task["parent_id"] or data["to"] in {"leader", task["reviewer"], task["assignee"]},
+                not task["parent_id"] or data["to"] != "all",
                 "audience",
                 "定向委派不可转至其他范围",
                 403,
@@ -355,25 +429,38 @@ class Team:
         roster = []
         project = dict(db.execute("SELECT * FROM project").fetchone())
         now = self.clock()
-        for config in self.settings.members:
-            row = binding.member(db, config.agent_id)
+        heads = groups.offices(db)
+        configured = {m.agent_id: m.model_dump() for m in self.settings.members}
+        for row in db.execute("SELECT * FROM members ORDER BY rowid"):
+            config = configured.get(row["id"]) or {
+                "agent_id": row["id"],
+                "adapter": row["adapter"],
+                "target_model": None,
+                "role": "协作成员",
+                "effort": "默认",
+            }
             link = native.public(self, db, row)
+            if link and row["link_paused"]:
+                link["turn_active"] = False
             counts = {
                 r[0]: r[1]
                 for r in db.execute(
                     "SELECT state,count(*) FROM ready_delivery WHERE recipient=? GROUP BY state",
-                    (config.agent_id,),
+                    (row["id"],),
                 )
             }
             roster.append(
                 {
-                    **config.model_dump(),
-                    "capabilities": ADAPTERS[config.adapter].capabilities(),
+                    **config,
+                    **groups.profile(row, heads),
+                    "link_paused": bool(row["link_paused"]),
+                    "link_revision": row["link_revision"],
+                    "capabilities": ADAPTERS[row["adapter"]].capabilities(),
                     "actual_model": "未核实",
                     "native": link,
                     "suffix": native.tail(self, db, row),
                     "has_seat": bool(row["target_hash"]),
-                    "timing": timing(row, now, project["paused"], link),
+                    "timing": timing(row, now, project["paused"] or row["link_paused"], link),
                     "review_entry": (row["ticket_scope"] or "").startswith("R-"),
                     "entry_pending": (
                         (row["ticket_scope"] == "sync" or (row["ticket_scope"] or "").startswith("R-"))
@@ -396,6 +483,8 @@ class Team:
                             "held_at",
                             "busy",
                             "resume_requested",
+                            "prefer_direct",
+                            "wake_enabled",
                         )
                     },
                 }
@@ -413,16 +502,22 @@ class Team:
                 "receipt_seconds": self.settings.receipt_seconds,
             },
             "members": roster,
+            "groups": list(heads.values()),
+            "expanded": groups.expanded(db),
+            "member_terms": [dict(r) for r in db.execute("SELECT * FROM member_terms ORDER BY rowid")],
             "link_requests": native.proposals(self, db, now),
-            "messages": approvals.history(db),
+            "messages": routing.decorate(
+                approvals.history(db), db.execute("SELECT * FROM message_routes")
+            ),
             "seat_events": [dict(r) for r in db.execute("SELECT * FROM seat_events ORDER BY n")],
             "seat_terms": [dict(r) for r in db.execute("SELECT * FROM seat_terms ORDER BY member")],
             "seat_mail": [dict(r) for r in db.execute("SELECT * FROM seat_mail ORDER BY rowid")],
             "deliveries": [
                 dict(r)
                 for r in db.execute(
-                    """SELECT d.*,w.status AS wake_status FROM delivery d
-                       LEFT JOIN native_wakes w USING(message_id,recipient,position)"""
+                    """SELECT d.*,w.status AS wake_status,COALESCE(r.stale,0) AS route_stale FROM delivery d
+                       LEFT JOIN native_wakes w USING(message_id,recipient,position)
+                       LEFT JOIN message_routes r ON r.message_id=d.message_id AND r.recipient=d.recipient"""
                 )
             ],
             "timeline": [dict(r) for r in db.execute("SELECT * FROM timeline ORDER BY n")],

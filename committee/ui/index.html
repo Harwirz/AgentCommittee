@@ -17,9 +17,9 @@
       <div class="loginArt" aria-hidden="true"></div>
       <form id="login" autocomplete="off">
         <div class="brand"><img src="/assets/mark.svg" alt="">Agent Committee</div>
-        <h1>进入组长控制台</h1>
-        <p id="loginGuide">在本机 <b>Agent Committee</b> 启动器点「复制组长密钥」，粘贴到下方。已授权的浏览器可以直接进入。</p>
-        <label for="key">本机组长凭据</label>
+        <h1>进入委员长控制台</h1>
+        <p id="loginGuide">在本机 <b>Agent Committee</b> 启动器点「复制委员长密钥」，粘贴到下方。已授权的浏览器可以直接进入。</p>
+        <label for="key">本机委员长凭据</label>
         <input id="key" type="password" autocomplete="off" required placeholder="在这里粘贴凭据" spellcheck="false">
         <label class="remember"><input id="remember" type="checkbox" checked>在此浏览器保持登录 30 天</label>
         <small>仅在自己的电脑上使用。主动退出会撤销授权。</small>
@@ -65,9 +65,15 @@
             <button data-filter="all" aria-pressed="true">团队讨论</button>
             <button id="rulesTab" data-filter="rules" aria-pressed="false" hidden>委员会议事准则</button>
             <button id="approvalTab" data-filter="approval" aria-pressed="false" hidden>待审批 <span id="approvalCount" class="num"></span></button>
-            <select id="discussionFilter" aria-label="筛选团队讨论">
-              <option value="all">筛选</option><option value="public">公开</option>
-              <option value="direct">定向</option><option value="knowledge">团队知识</option>
+            <select id="discussionFilter" aria-label="筛选团队讨论" title="仅筛选已显示的消息，不会改变收件人">
+              <option value="all">筛选</option>
+              <optgroup label="监视范围">
+                <option value="codex">Codex 组内</option><option value="antigravity">Antigravity 组内</option>
+                <option value="cross">组长跨组</option>
+              </optgroup>
+              <optgroup label="消息类型">
+                <option value="public">公开</option><option value="direct">定向</option><option value="knowledge">团队知识</option>
+              </optgroup>
             </select>
           </div>
         </div>

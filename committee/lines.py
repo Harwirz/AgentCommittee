@@ -1,4 +1,4 @@
-"""Route authenticated native endpoints to independent one-to-one conversations."""
+"""Route authenticated native endpoints to the correct committee and member."""
 
 import hmac
 import json
@@ -8,7 +8,7 @@ import threading
 
 from pydantic import Field
 
-from . import adapters, binding, history, native, rules, seats
+from . import adapters, binding, groups, history, native, rules, seats
 from .authority import OWNER, require_chair
 from .config import Label
 from .contracts import Command, DecideLink, Key
@@ -67,7 +67,7 @@ ACTIONS = {
 def current(db):
     slot = dict(db.execute("SELECT * FROM line_slot").fetchone())
     seats = db.execute(
-        """SELECT id,binding_id,code_hash,control FROM members
+        """SELECT id,adapter,binding_id,code_hash,control FROM members
            WHERE binding_id IS NOT NULL OR code_hash IS NOT NULL OR control<>'team'"""
     ).fetchall()
     count, last = db.execute("SELECT count(*),max(sent_at) FROM messages").fetchone()
@@ -84,6 +84,7 @@ def current(db):
     return {
         "id": slot["id"],
         "version": slot["version"],
+        "join_revision": slot["join_revision"],
         "name": slot["name"] or "连线 · " + history.stamp(slot["created"]),
         "created": slot["created"],
         "last": last or slot["created"],
@@ -94,7 +95,20 @@ def current(db):
         "task_count": tasks,
         "source": "line",
         "bound": [s["id"] for s in seats if s["binding_id"]],
-        "linked": [s[0] for s in db.execute("SELECT agent_id FROM native_links")],
+        "linked": [
+            s[0]
+            for s in db.execute(
+                "SELECT agent_id FROM native_links JOIN members m ON m.id=agent_id WHERE NOT m.link_paused"
+            )
+        ],
+        "bound_groups": sorted({s["adapter"] for s in seats if s["binding_id"]}),
+        "connected_groups": [
+            r[0]
+            for r in db.execute(
+                """SELECT DISTINCT m.adapter FROM native_links n
+                   JOIN members m ON n.agent_id=m.id WHERE NOT m.link_paused ORDER BY m.adapter"""
+            )
+        ],
         "empty": not used,
         "detached": bool(slot["detached"]),
         "vacant": [r[0] for r in db.execute("SELECT member FROM seat_terms WHERE status='vacant'")],
@@ -111,6 +125,8 @@ def histories(db):
             "last": row["ended"],
             "bound": [],
             "linked": [],
+            "bound_groups": [],
+            "connected_groups": [],
             "empty": False,
         }
 
@@ -124,7 +140,7 @@ def content(db, line_id):
 class Lines:
     """The launcher holds the project lock. Only this directory can assign seats.
 
-    One normal Team database per simultaneously active pair. The primary store
+    One normal Team database per simultaneously active committee. The primary store
     owns browser access and the shared invitation inbox. Finished records stay
     in the same store, outside the live domain. No user text becomes a path.
     """
@@ -312,22 +328,25 @@ class Lines:
             for team in self.teams:
                 key = native.fingerprint(team, value) if field == "target_hash" else value
                 with team.store.transaction(write=False) as db:
-                    row = db.execute(
+                    rows = db.execute(
                         f"SELECT line_slot.id FROM line_slot,members WHERE members.{field}=?", (key,)
-                    ).fetchone()
-                if row:
-                    require(found is None, "duplicate", "原聊天已在另一条连线中")
-                    found = team, row[0]
+                    ).fetchmany(2)
+                if rows:
+                    require(len(rows) == 1 and found is None, "duplicate", "原聊天已被重复绑定")
+                    found = team, rows[0][0]
         return found or (self.primary, None)
 
     def _available(self, team, address):
         owner, line_id = self._find("target_hash", address)
         require(not line_id or owner is team, "duplicate", "原聊天已在另一条连线中，请先解绑原连线")
 
-    def _named(self, name, address, owner, replacing=False):
+    def _named(self, name, address, owner, replacing, adding, member_id):
         """Snapshot eligible seats, without disclosing names or membership to the applicant."""
-        agent, target = address
+        template, target = address
+        adapter = next(m.adapter for m in self.settings.members if m.agent_id == template)
+        agent = member_id or template
         candidates = {}
+        needs_member = False
         for team in self.teams:
             if owner and team is not owner:
                 continue
@@ -335,8 +354,23 @@ class Lines:
                 line = current(db)
                 if line["empty"] or line["detached"] or line["name"] != name:
                     continue
-                actor = binding.member(db, agent)
-                if owner and actor["target_hash"] != native.fingerprint(team, target):
+                if adding:
+                    # Additions do not contend with other concurrent additions.
+                    # Renaming, ending or changing the workspace invalidates them.
+                    candidates[line["id"]] = {"version": line["join_revision"]}
+                    continue
+                if owner:
+                    [(resolved, _)] = native.resolve_existing(team, db, [address])
+                    if member_id and resolved != member_id:
+                        continue
+                    agent = resolved
+                elif not member_id and self._multiple(db, adapter):
+                    needs_member = True
+                    continue
+                actor = db.execute(
+                    "SELECT * FROM members WHERE id=? AND adapter=?", (agent, adapter)
+                ).fetchone()
+                if not actor or owner and actor["target_hash"] != native.fingerprint(team, target):
                     continue
                 if replacing:
                     if not actor["target_hash"] or owner:
@@ -355,22 +389,34 @@ class Lines:
         return [
             {
                 "agent_id": agent,
+                "adapter": adapter,
                 "conversation_id": target,
                 "line_name": name,
                 **({"replace": True} if replacing else {}),
+                **({"add": True} if adding else {}),
+                **({"needs_member": True} if needs_member and not candidates else {}),
                 "line_id": next(iter(candidates)) if owner else None,
                 "candidates": candidates,
             }
         ], False
 
-    def _resolve(self, addresses, line_name=None, replacing=False):
+    @staticmethod
+    def _multiple(db, adapter):
+        return db.execute("SELECT count(*) FROM members WHERE adapter=?", (adapter,)).fetchone()[0] > 1
+
+    def _resolve(self, addresses, line_name=None, replacing=False, adding=False, member_id=None):
         owners = {self._find("target_hash", target) for _, target in addresses}
         owners.discard((self.primary, None))
         require(len(owners) <= 1, "duplicate", "两段聊天已分属不同的连线")
         if line_name is not None:
-            require(not replacing or not owners, "linked", "请用尚未占用席位的新聊天申请接替")
+            require(not (adding or replacing) or not owners, "linked", "请用尚未占用席位的新聊天申请")
             return self._named(
-                line_name, addresses[0], next(iter(owners))[0] if owners else None, replacing
+                line_name,
+                addresses[0],
+                next(iter(owners))[0] if owners else None,
+                replacing,
+                adding,
+                member_id,
             )
         if not owners:
             return [
@@ -379,10 +425,16 @@ class Lines:
             ], False
         team, line_id = owners.pop()
         with team.store.transaction(write=False) as db:
+            addresses = native.resolve_existing(team, db, addresses)
             targets, complete = native.describe(team, db, addresses)
             for item in targets:
                 item["line_id"] = line_id
                 row = binding.member(db, item["agent_id"])
+                require(
+                    row["target_hash"] or not self._multiple(db, row["adapter"]),
+                    "choice",
+                    "请按连线名称申请，明确要接入或接替的委员",
+                )
                 require(
                     not row["target_hash"]
                     or row["target_hash"] == native.fingerprint(team, item["conversation_id"]),
@@ -404,13 +456,15 @@ class Lines:
                 )
             elif identity:
                 team, line_id = self._find("target_hash", identity.target)
-                require(line_id, "native_identity", "当前原生聊天未连接，请在组长页核对连线", 403)
+                require(line_id, "native_identity", "当前原生聊天未连接，请在委员长控制台核对连线", 403)
             else:
                 team, line_id = self.primary, None
             if action == "disconnect":
-                return team.call(action, params, identity=identity)
+                return team.call(action, params, identity=identity, directory_team=self.primary)
         # Never hold the directory lock during a member's bounded long poll.
-        return team.call(action, params, identity=identity, expected_line=line_id)
+        return team.call(
+            action, params, identity=identity, expected_line=line_id, directory_team=self.primary
+        )
 
     def admin(self, action, params, *, operator=OWNER):
         require(isinstance(params, dict), "invalid", "无效的连线参数", 422)
@@ -418,13 +472,22 @@ class Lines:
         line_id = fields.pop("line_id", None)
         with self.lock:
             entries = self._indexed()
-            if action in ACTIONS:
+            if action in ACTIONS or action in groups.MANAGEMENT:
                 try:
+                    if action in groups.MANAGEMENT:
+                        require(line_id, "line", "请指定当前连线")
+                        team, line = self._lookup(entries, line_id)
+                        require(
+                            line["ended"] is None and not line["empty"] and not line["detached"],
+                            "closed",
+                            "请指定活动连线",
+                        )
+                        return team.admin(action, fields, operator=operator)
                     return self._manage(entries, action, fields, line_id, operator)
                 except Rejected as exc:
                     if (
                         operator == OWNER
-                        and action in seats.ACTIONS
+                        and (action in seats.ACTIONS or action in groups.MANAGEMENT)
                         and isinstance(line_id, str)
                         and line_id in entries
                         and fields.get("project_id") == self.settings.project_id
@@ -452,6 +515,8 @@ class Lines:
                         actor = binding.member(db, data["agent_id"])
                     self._available(team, adapters.address(actor["adapter"], data["conversation_id"]))
                 elif action == "unbind":
+                    with team.store.transaction(write=False) as db:
+                        require(not groups.expanded(db), "choice", "请在对应委员菜单中单独解除绑定")
                     # Older single-seat M0 clients only. Never silently unbind a peer.
                     if line["bound"] != [data["agent_id"]]:
                         return team.admin(action, fields, operator=operator)
@@ -481,7 +546,7 @@ class Lines:
 
     def _log_failure(self, entry, action, name, code):
         team, line = entry
-        if line["ended"] or line["empty"] or not isinstance(name, str):
+        if line["ended"] is not None or line["empty"] or line["detached"] or not isinstance(name, str):
             return
         with team.store.transaction() as db:
             if db.execute("SELECT id FROM members WHERE id=?", (name,)).fetchone():
@@ -583,6 +648,7 @@ class Lines:
             if decision:
                 result["approved"] = data["approve"]
             if action == "delete_line":
+                db.execute(f"DELETE FROM {prefix}native_write_receipts WHERE line_id=?", (line["id"],))
                 db.execute(
                     f"""DELETE FROM {prefix}seat_applications WHERE proposal IN
                  (SELECT proposal FROM {prefix}seat_applications WHERE line_id=?)""",
@@ -626,30 +692,45 @@ class Lines:
             require(
                 bool(targets[0].get("replace")) == (replacement is not None),
                 "choice",
-                "接替申请须由组长单独确认换绑",
+                "接替申请须由委员长单独确认换绑",
             )
             for target in targets:
                 self._available(team, target["conversation_id"])
             if "line_name" in targets[0]:
                 target = targets[0]
                 seat = target["candidates"].get(selected)
+                adding = target.get("add", False)
                 require(
                     seat
                     and selected == line["id"]
                     and target["line_name"] == line["name"]
-                    and seat["version"] == line["version"],
+                    and seat["version"] == line["join_revision" if adding else "version"],
                     "stale",
                     "连线不匹配或已变化，请核对名称并重新申请",
                 )
-                # Compare the original per-seat binding in native.approve. Confirming
-                # the other end may succeed in parallel, but never replaces this seat.
-                targets = [
-                    {
-                        **seat,
-                        "agent_id": target["agent_id"],
-                        "conversation_id": target["conversation_id"],
-                    }
-                ]
+                if adding:
+                    require(not data.get("remind"), "handoff", "新增委员不接收交接提醒")
+                    address = target["conversation_id"]
+                    require(self._find("target_hash", address)[1] is None, "duplicate", "聊天已被占用")
+                    member = groups.add(db, now, target["adapter"])
+                    targets, _ = native.describe(team, db, [(member, address)])
+                    # The actual member ID exists only now. Give the request and
+                    # approval the same identity without retaining a route.
+                    db.execute(
+                        f"UPDATE {prefix}seat_applications SET member=? WHERE proposal=?",
+                        (member, data["proposal"]),
+                    )
+                    extra["agent_id"] = member
+                else:
+                    # Compare the original per-seat binding in native.approve. Confirming
+                    # the other end may succeed in parallel, but never replaces this seat.
+                    targets = [
+                        {
+                            **seat,
+                            "agent_id": target["agent_id"],
+                            "conversation_id": target["conversation_id"],
+                        }
+                    ]
             elif "line_id" not in targets[0]:
                 require(
                     team is self.primary or self.library and team._secret == self.primary._secret,
@@ -665,6 +746,14 @@ class Lines:
                     all(t["agent_id"] not in line["bound"] for t in targets),
                     "linked",
                     "所选连线已有成员，请新建连线或选择空位",
+                )
+                require(
+                    all(
+                        not self._multiple(db, binding.member(db, t["agent_id"])["adapter"])
+                        for t in targets
+                    ),
+                    "choice",
+                    "本组有多位委员，请按连线名称新增或明确指定空位",
                 )
                 targets, _ = native.describe(
                     team, db, [(t["agent_id"], t["conversation_id"]) for t in targets]

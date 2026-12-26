@@ -5,7 +5,7 @@ import secrets
 
 from pydantic import Field
 
-from . import binding, mail, rules
+from . import binding, groups, mail, rules
 from .contracts import Key, LinkTarget, Number
 from .errors import require
 from .store import encode
@@ -140,6 +140,7 @@ def check(db, data):
 
 def references(db, name, ids, now, *, preparing=False):
     items = []
+    generation = binding.member(db, name)["generation"] if preparing else None
     for mid in ids:
         row = db.execute(
             """SELECT m.id,m.seq,m.sender,m.sent_at,m.body,m.kind,m.task_id,m.version
@@ -147,8 +148,9 @@ def references(db, name, ids, now, *, preparing=False):
                LEFT JOIN delivery d ON d.message_id=m.id AND d.recipient=?
                WHERE m.id=? AND (a.state IS NULL OR a.state='approved')
                AND (m.expires IS NULL OR m.expires>?) AND m.kind NOT IN ('probe','handoff')
-               AND (m.sender=? OR d.state='acked')""",
-            (name, mid, now, name),
+               AND ((m.sender=? AND (? IS NULL OR m.sender_generation=?))
+                    OR (d.state='acked' AND (? IS NULL OR d.generation=?)))""",
+            (name, mid, now, name, generation, generation, generation, generation),
         ).fetchone()
         if preparing:
             require(row, "reference", "只可引用本席位已发出或确认收件且仍有效的消息")
@@ -184,6 +186,7 @@ def release(db, now, data, row, old_suffix):
     )
     ids = list(dict.fromkeys(data["references"]))
     references(db, name, ids, now, preparing=True)
+    groups.releasing(db, now, name)
     db.execute(
         """INSERT OR REPLACE INTO seat_terms(member,handoff_id,status,cutoff,summary,refs,prepared_at,
                                           wake_enabled,prior_wake)
@@ -238,6 +241,11 @@ def transfer(db, now, data, row):
     ).fetchone()
     require(item, "transfer", "这条交接消息已处理或已失效")
     if data["forward"]:
+        groups.require_retry(db, mid, name)
+        if item["task_id"] and groups.expanded(db):
+            from . import tasks
+
+            tasks.find(db, item["task_id"], name)
         require(row["binding_id"] and row["control"] == "team", "seat", "请先确认接任的对话并结束接管")
         require(not item["expires"] or item["expires"] > now, "expired", "该消息已过期")
         if item["task_id"]:
@@ -249,14 +257,14 @@ def transfer(db, now, data, row):
             )
         db.execute("UPDATE project SET queue_head=queue_head+1")
         db.execute(
-            """UPDATE delivery SET position=(SELECT queue_head FROM project),note='组长确认交接'
+            """UPDATE delivery SET position=(SELECT queue_head FROM project),note='委员长确认交接'
             WHERE message_id=? AND recipient=? AND state='queued'""",
             (mid, name),
         )
         db.execute("DELETE FROM seat_mail WHERE message_id=? AND recipient=?", (mid, name))
     else:
         db.execute(
-            """UPDATE delivery SET state='invalid',note='组长选择保留记录，不交接'
+            """UPDATE delivery SET state='invalid',note='委员长选择保留记录，不交接'
             WHERE message_id=? AND recipient=? AND state='queued'""",
             (mid, name),
         )

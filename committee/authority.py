@@ -21,5 +21,5 @@ def require_chair(operator: Principal, *, project: str, action: str, task: str |
     A future scoped grant would also need the exact project, operation, task,
     expiry and revocation state. Never accept these credentials from a message.
     """
-    require(operator == OWNER, "authority", "只有本机人类组长可以执行此操作", 403)
+    require(operator == OWNER, "authority", "只有本机人类委员长可以执行此操作", 403)
     return "leader"

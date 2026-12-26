@@ -1,6 +1,6 @@
 """Delivery gates are atomic with dequeue. External work is never stopped by a chat lock."""
 
-from . import approvals, binding, mail, tasks
+from . import approvals, binding, groups, mail, tasks
 from .errors import require
 
 
@@ -18,6 +18,8 @@ def hold(db, now, actor, source):
             (name,),
         )
         db.execute("UPDATE members SET control='held' WHERE id=?", (name,))
+        if groups.expanded(db):
+            groups.disconnected(db, now, name)
         db.execute(
             "INSERT INTO controls SELECT id,epoch,?,'hold',? FROM members WHERE id=?",
             (source, now, name),
@@ -50,15 +52,6 @@ def sync(db, actor):
     queue = db.execute(
         "SELECT count(*) FROM ready_delivery WHERE recipient=? AND state='queued'", (name,)
     ).fetchone()[0]
-    changes = [
-        tasks.decode(row)
-        for row in db.execute(
-            """SELECT id,title,state,assignee,reviewer,version,acceptance FROM tasks
-           WHERE (assignee=? OR reviewer=?) AND state NOT IN ('completed','cancelled')
-           ORDER BY updated_at DESC""",
-            (name, name),
-        )
-    ]
     receipts = [
         dict(row)
         for row in db.execute(
@@ -72,7 +65,7 @@ def sync(db, actor):
         "agent_id": name,
         "epoch": actor["epoch"],
         "queued": queue,
-        "current_tasks": changes,
+        "current_tasks": tasks.active(db, actor),
         "recent_receipts": receipts,
         "recent_approvals": approvals.recent(db, actor),
         "next": "先领取积压并核对当前任务。新收件为空时也要核对未完成事项，已确认消息不会自动重发。不要重复执行已提交的工作。",
@@ -95,6 +88,13 @@ def resume(db, now, actor, settings, data):
     if choice == "reassign":
         binding.member(db, data["to"])
         require(data["to"] != name, "recipient", "请选择另一位成员", 422)
+    # The resumed person may be the new reviewer. Revalidate and dispatch under
+    # the new epoch, in this same transaction so a failed reassignment rolls back.
+    db.execute(
+        """UPDATE members SET control='team',epoch=epoch+1,holder=NULL,held_at=NULL,
+               resume_requested=0 WHERE id=?""",
+        (name,),
+    )
     service = tasks.Tasks(db, now, settings)
     if choice != "continue":
         assigned = db.execute(
@@ -110,11 +110,6 @@ def resume(db, now, actor, settings, data):
             else:
                 reviewer = name if data["to"] == row["reviewer"] else row["reviewer"]
                 service.revise(row, {"to": data["to"], "reviewer": reviewer}, "恢复时改派")
-    db.execute(
-        """UPDATE members SET control='team',epoch=epoch+1,holder=NULL,held_at=NULL,
-               resume_requested=0 WHERE id=?""",
-        (name,),
-    )
     db.execute(
         "INSERT INTO controls SELECT id,epoch,'leader',?,? FROM members WHERE id=?",
         ("resume_" + choice, now, name),
@@ -132,13 +127,14 @@ def resolve(db, now, data):
     require(row and row["state"] == "uncertain", "receipt", "仅处理待核实的投递")
     state = "invalid"
     if data["choice"] == "requeue":
+        groups.require_retry(db, mid, name)
         require(not row["expires"] or row["expires"] > now, "expired", "消息已过期")
         if row["task_id"]:
-            current = tasks.current(db, row["task_id"], row["version"])
+            current = tasks.current(db, row["task_id"], row["version"], name)
             require(current["state"] != "blocked", "blocked", "相关任务已阻塞")
         state = "queued"
     db.execute(
-        """UPDATE delivery SET state=?,note='组长已核实',generation=NULL,epoch=NULL,claimed_at=NULL,
+        """UPDATE delivery SET state=?,note='委员长已核实',generation=NULL,epoch=NULL,claimed_at=NULL,
                notified_at=NULL,position=?
                WHERE message_id=? AND recipient=?""",
         (state, mail.next_position(db), mid, name),

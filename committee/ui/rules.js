@@ -1,4 +1,5 @@
 import {$,esc,pretty,date} from './views.js';
+import {memberTitle,multiple,rosterFor} from './groups.js';
 import {panel} from './forms.js';
 
 const drafts=new Map();
@@ -50,12 +51,20 @@ function difference(before,after){
 function syncStatus(c){
   const s=c.state, summary=s.rules;
   if(!summary||s.line.ended!=null)return '';
-  return `<div class="ruleStatus" title="取得仅表示服务已向原聊天返回准则，实际执行仍需复核。">${s.members.map(m=>{
+  const details=`<div class="ruleStatus" title="取得仅表示服务已向原聊天返回准则，实际执行仍需复核。">${s.members.map(m=>{
     const received=summary.received[m.agent_id];
     const now=received?.version===summary.version;
-    const text=!m.native?'未连接':m.control!=='team'?'已接管':now?'已取得 v'+summary.version:'待同步';
-    return `<span class="${now?'obtained':''}" title="${now?'已返回准则 · '+date(received.at):'下次协作时核对'}">${pretty(m.agent_id)} · ${text}</span>`;
+    const text=m.link_paused?'已暂停':!m.native?'未连接':m.control!=='team'?'已接管':now?'已取得 v'+summary.version:'待同步';
+    return `<span class="${now?'obtained':''}" title="${now?'已返回准则 · '+date(received.at):'下次协作时核对'}">${esc(memberTitle(m))} · ${text}</span>`;
   }).join('')}</div>`;
+  if(!multiple(s))return details;
+  const counts=s.groups.map(g=>{
+    const people=rosterFor(s,g.group_id);
+    const seen=people.filter(m=>summary.received[m.agent_id]?.version===summary.version);
+    return pretty(g.group_id)+' '+seen.length+'/'+people.length;
+  });
+  const open=$('currentRecipients')?.querySelector('details')?.open;
+  return `<details class="ruleMembers" ${open?'open':''}><summary>已取得准则 · ${counts.join('　')}</summary>${details}</details>`;
 }
 
 function draw(c){
@@ -69,7 +78,7 @@ function draw(c){
   const available=!!drafts.get(c.id);
   const other=available&&(drafts.get(c.id).hash!==doc.draft_hash||drafts.get(c.id).base!==current?.version);
   const label=other?'本页有未保存的编辑，文件或版本也已改动。':available?'本页有未保存的编辑':missing?'文件缺失，可从已发布内容重新保存。':'文件中有一份未发布的草稿';
-  const guide=canEdit&&c.state.line.bound.length<c.state.members.length?
+  const guide=canEdit&&!multiple(c.state)&&c.state.line.bound.length<c.state.members.length?
     `<div class="ruleGuide"><span>先核对准则，再把接入指令发给两端原聊天。回左侧确认尾号即可。</span><button type="button" data-act="copyJoin" class="small">复制接入指令</button></div>`:'';
   pane.innerHTML=`<div class="ruleInner">
     <div class="ruleTop"><div><h2>委员会议事准则</h2>
@@ -92,7 +101,7 @@ function draw(c){
       mode==='compare'?`<p class="ruleNote">红色为本页编辑，绿色为外部文件。先复制要保留的内容，再选择采用哪份草稿。</p>${difference(draftText(c),doc.draft??'')}
         <div class="prefActions">${op('external','采用文件草稿')}${op('local','保留本页编辑')}</div>`:
       `${mode==='history'?`<select id="ruleHistory" aria-label="准则版本">${doc.versions.map(v=>
-        `<option value="${v.version}" ${v.version===selected.version?'selected':''}>v${v.version} · ${date(v.published_at)} · ${v.source==='initial'?'初始准则':v.source==='restore'?'恢复自 v'+v.restored_from:'组长发布'}</option>`).join('')}</select>`:''}
+        `<option value="${v.version}" ${v.version===selected.version?'selected':''}>v${v.version} · ${date(v.published_at)} · ${v.source==='initial'?'初始准则':v.source==='restore'?'恢复自 v'+v.restored_from:'委员长发布'}</option>`).join('')}</select>`:''}
         <article class="rulePaper">${renderText(mode==='preview'?draftText(c):selected.markdown)}</article>`}
     ${canEdit&&current?`<div class="ruleActions">
       ${mode==='history'&&selected.version!==current.version?op('restore','恢复为新版本','primary'):

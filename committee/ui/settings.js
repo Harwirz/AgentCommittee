@@ -12,8 +12,8 @@ function service(s){
       <div class="prefActions"><input id="webPort" type="number" min="1024" max="65535" value="${s.port}">${op('port','检查并修改')}</div>
       <small>插件通信端口 ${s.base} · 两端使用同一个本机服务</small>
     </section>
-    <section class="pref"><h3>组长登录</h3>
-      <p>用启动器复制组长密钥。退出控制台会撤销当前浏览器的授权。</p>
+    <section class="pref"><h3>委员长登录</h3>
+      <p>用启动器复制委员长密钥。退出控制台会撤销当前浏览器的授权。</p>
       <div class="prefActions">${op('logout','退出当前浏览器')}${op('revoke','撤销全部登录')}</div>
     </section>
     <section class="pref"><h3>运行状态</h3><p>${s.inflight?`有 ${s.inflight} 条在途或已领取未确认的消息。`:'没有在途或已领取未确认的消息。'}关闭网页后仍可协作。</p>

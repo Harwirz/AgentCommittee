@@ -207,7 +207,7 @@ def test_race_restricted_files_and_no_privilege_escalation(group):
         with pytest.raises(Rejected):
             publish(lines, lid, text)
     prev = revision(lines, lid)
-    with pytest.raises(Rejected, match="组长"):
+    with pytest.raises(Rejected, match="委员长"):
         lines.admin(
             "publish_rules",
             fields(line_id=lid, **prev, markdown="not allowed"),

@@ -60,7 +60,7 @@ def main():
         launcher.serve(settings)
     elif args.command == "login":
         launcher.copy(launcher.key(launcher.data_dir(settings)))
-        print(f"组长凭据已复制。只粘贴到 {settings.origin} 登录栏，使用后清空剪贴板。")
+        print(f"委员长凭据已复制。只粘贴到 {settings.origin} 登录栏，使用后清空剪贴板。")
 
 
 def run_cli():

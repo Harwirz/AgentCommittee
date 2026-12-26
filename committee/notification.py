@@ -97,7 +97,7 @@ def _take_number(team, route: Route, message_id: str, *, simulate=False, permit=
                 "目标已经活动、状态有变或入口不支持编号唤起",
             )
             outstanding = db.execute(
-                "SELECT 1 FROM delivery WHERE recipient=? AND state IN ('delivering','claimed','uncertain')",
+                "SELECT 1 FROM receipt_barriers WHERE recipient=?",
                 (route.agent_id,),
             ).fetchone()
             require(not outstanding, "receipt", "请先核实在途投递或缺失回执")

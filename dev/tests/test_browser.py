@@ -817,7 +817,7 @@ def test_message_approval_queue_and_history(browser, tmp_path):
         rejected = page.locator(f'[data-message="{second_id}"]')
         assert "已驳回" in rejected.inner_text() and not rejected.locator("button").count()
         page.locator(f'[data-message="{first_id}"] [data-act=delivery]').click()
-        assert "组长通过" in page.locator("#dialog").inner_text()
+        assert "委员长通过" in page.locator("#dialog").inner_text()
         page.locator("#dialog [data-act=dismiss]").last.click()
         post("end_line", line_id=line, confirm=line, version=1)
         page.locator("#readOnly").wait_for()
@@ -938,8 +938,15 @@ def test_approve_link_enable_stop_and_manual_address(browser, tmp_path):
         submit.click()
         page.locator("#members [data-act=linkNative][data-id=codex]").click()
         page.fill("[name=conversation_id]", a.target)
+        notification = page.locator("#editor [name=auto]")
+        assert not notification.is_checked() and notification.is_disabled()
+        assert "重新接入后可单独开启" in page.inner_text("#editor")
         submit.click()
-        toggle.wait_for()
+        toggle.filter(has_text="开启唤醒").wait_for()
+        assert not team.state()["members"][0]["native"]["auto"]
+        toggle.click()
+        submit.click()
+        toggle.filter(has_text="暂停唤醒").wait_for()
         assert team.state()["members"][0]["native"]["auto"]
         assert not errors
         page.close()

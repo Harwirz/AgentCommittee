@@ -116,7 +116,7 @@ def arm(settings, agent):
         if d["recipient"] == agent and d["state"] == "queued"
     ]
     require(ids, "queue", "当前没有可通知的消息")
-    print("只用于组长已实际核对的空闲 Antigravity 原聊天，不可根据最近项目或名称猜测。")
+    print("只用于委员长已实际核对的空闲 Antigravity 原聊天，不可根据最近项目或名称猜测。")
     print(agent, "待收消息编号", ", ".join(ids))
     mid = ids[0] if len(ids) == 1 else input("输入要通知的一个完整消息编号 > ").strip()
     target = getpass("粘贴已验证的原窗口会话 UUID（输入隐藏）> ").strip()
@@ -185,7 +185,7 @@ def consume(settings):
     try:
         packet = json.loads(win32crypt.CryptUnprotectData(raw, None, None, None, 1)[1])
     except pywintypes.error as exc:
-        raise RuntimeError("当前 Windows 用户无法解密一次性通知，请在组长页核实回执。") from exc
+        raise RuntimeError("当前 Windows 用户无法解密一次性通知，请在委员长控制台核实回执。") from exc
     require(packet["permit"]["project_id"] == settings.project_id, "project", "授权项目不匹配")
     with httpx.Client(
         base_url=settings.origin, trust_env=False, timeout=5, follow_redirects=False

@@ -23,7 +23,7 @@ class StopService(Command):
 
 
 class Pair(Command):
-    """仅由组长选定的窗口使用一次性配对码。不要复述码或将其写入文件。"""
+    """仅由委员长选定的窗口使用一次性配对码。不要复述码或将其写入文件。"""
 
     code: Secret
 
@@ -32,6 +32,9 @@ class MemberCall(Command):
     """查询团队成员。已连线的原聊天不填 ticket。被接管成员仅显示暂不接收新任务。"""
 
     ticket: Secret | None = None
+    expected_origin: Key | None = Field(
+        default=None, description="可填最近一次 sync 或 list_members 的 origin，防止切线后沿用旧操作。"
+    )
 
 
 class AgentCommand(Command):
@@ -39,10 +42,13 @@ class AgentCommand(Command):
 
 
 class Connect(Command):
-    """把当前聊天接到指定连线时只填 line_name，无需会话 ID。组长核对尾号并确认后生效。"""
+    """用 line_name 申请接线。新增委员加 add=true。指定席位可用 member_id。由委员长核对并批准。"""
+
+    add: bool = Field(default=False, description="以独立委员身份加入本组，保留所有现有对话。")
+    member_id: Name | None = Field(default=None, description="指定要恢复或接替的实际席位 ID。")
 
     replace: bool = Field(
-        default=False, description="仅在用户要求接替指定连线的现有席位时为 true，须组长确认。"
+        default=False, description="仅在用户要求接替现有委员时为 true。多委员时须指定 member_id。"
     )
     line_name: Label | None = Field(
         default=None, description="用户指明的现有连线名称，按原文精确匹配。仅申请当前聊天的席位。"
@@ -52,7 +58,9 @@ class Connect(Command):
 
 
 class Disconnect(Command):
-    """仅停止当前原聊天的连线和自动唤醒。保留团队历史及组长的接管锁。"""
+    """仅停止当前原聊天的连线和自动唤醒。保留团队历史及委员长的接管锁。"""
+
+    expected_origin: Key | None = None
 
 
 class DecideLink(Command):
@@ -61,8 +69,17 @@ class DecideLink(Command):
     auto: bool = True
 
 
-class Post(Command):
+class Addressed(Command):
+    expected_seats: dict[Name, int] | None = None
+    expected_heads: dict[Name, int] | None = None
+    expected_links: dict[Name, int] | None = None
+
+
+class Post(Addressed):
     to: Name
+    to_type: Literal["member"] | None = Field(
+        default=None, description="点名时填 member，to 使用 list_members 返回的 agent_id。"
+    )
     body: Text
     kind: Literal["message", "finding", "disagreement"] = "message"
     task_id: Key | None = None
@@ -71,10 +88,10 @@ class Post(Command):
 
 
 class Send(MemberCall, Post):
-    """发送明确公开的内容。to 为 all、leader 或成员别名。pending_approval 表示等组长审批，尚未投递，勿重发。"""
+    """给委员长用 leader，组长用 codex_head 或 antigravity_head。多人时禁止 all，仅两位组长可跨组。"""
 
 
-class ReplyBody(Command):
+class ReplyBody(Addressed):
     reply_to: Key
     body: Text
     version: Number | None = None
@@ -117,7 +134,7 @@ class SelfHold(MemberCall):
 
 
 class RequestResume(MemberCall):
-    """向组长申请恢复。此操作不会解除接管。"""
+    """向委员长申请恢复。此操作不会解除接管。"""
 
 
 class Presence(MemberCall):
@@ -183,15 +200,21 @@ class ResolveDelivery(AgentCommand):
     choice: Literal["discard", "requeue"]
 
 
-class ChairPost(Post):
-    expected_seats: dict[Name, int] | None = None
+class RenameMember(AgentCommand):
+    alias: str = Field(max_length=64)
+    expected_revision: int = Field(ge=0)
 
 
-class ChairReply(ReplyBody):
-    expected_seats: dict[Name, int] | None = None
+class AppointHead(LinkTarget):
+    expected_revision: int = Field(ge=0)
 
 
-class Publish(ChairPost):
+class LinkPause(LinkTarget):
+    expected_revision: int = Field(ge=0)
+    paused: bool
+
+
+class Publish(Post):
     kind: Literal["decision"] = "decision"
 
 
@@ -218,8 +241,11 @@ ADMIN = {
     "issue_entry": Entry,
     "probe": AgentCommand,
     "unbind": AgentCommand,
-    "send": ChairPost,
-    "reply": ChairReply,
+    "send": Post,
+    "reply": ReplyBody,
+    "rename_member": RenameMember,
+    "appoint_head": AppointHead,
+    "set_link_paused": LinkPause,
     "hold": Hold,
     "resume": Resume,
     "pause": Pause,

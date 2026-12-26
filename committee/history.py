@@ -5,7 +5,7 @@ from bisect import bisect_right
 from collections import defaultdict
 from datetime import datetime
 
-from . import binding, native, rules, seats
+from . import binding, groups, native, rules, seats
 from .errors import require
 from .store import encode
 
@@ -35,7 +35,16 @@ def capture(team, db):
         view[table] = [dict(r) for r in db.execute(f"SELECT * FROM {table} ORDER BY rowid")]
     # Never persist browser grants, proposals, addresses, tickets or live routing state.
     return {
-        "members": [{k: m[k] for k in ("agent_id", "adapter", "role")} for m in view["members"]],
+        "members": [
+            {
+                k: m[k]
+                for k in ("agent_id", "adapter", "role", "group_id", "member_no", "alias", "is_head")
+            }
+            for m in view["members"]
+        ],
+        "groups": view["groups"],
+        "expanded": view["expanded"],
+        "member_terms": view["member_terms"],
         **{k: view[k] for k in COLLECTIONS},
         "rules_history": rules.versions(db),
         **{k: view[k] for k in ("seat_events", "seat_terms", "seat_mail")},
@@ -137,6 +146,8 @@ def _reset(db, now):
         "seat_mail",
         "seat_terms",
         "seat_events",
+        "member_terms",
+        "committee_groups",
         "rule_reads",
         "rule_versions",
         "native_wakes",
@@ -153,6 +164,12 @@ def _reset(db, now):
         "requests",
     ):
         db.execute(f"DELETE FROM {table}")
+    db.execute("DELETE FROM members WHERE dynamic=1")
+    db.execute(
+        """UPDATE members SET member_no=NULL,alias='',alias_key=NULL,profile_revision=1,
+           prefer_direct=NULL,wake_enabled=NULL,link_paused=0,link_revision=0"""
+    )
+    groups.initialize(db)
     db.execute(
         """UPDATE line_slot SET id='L-'||lower(hex(randomblob(12))),name=NULL,
         created=?,version=1,legacy=0,detached=0,workspace=NULL,prefer_direct=1""",

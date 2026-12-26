@@ -152,6 +152,7 @@ class Driver:
             now = self.team.clock()
             nonce = req.get("nonce")
             self.recent = {k: t for k, t in self.recent.items() if now - t < 60}
+            self.pending = {k: v for k, v in self.pending.items() if k in self.recent}
             require(
                 isinstance(nonce, str)
                 and len(nonce) == 32
@@ -169,7 +170,6 @@ class Driver:
                 prev = self.pending.pop(report["id"], None)
                 if prev:
                     wake.finish(*prev, report.get("ok") is True)
-            self.pending = {k: v for k, v in self.pending.items() if k in self.recent}
             teams = self.teams()
             reply = {"time": int(now)}
             for offset in range(len(teams)):

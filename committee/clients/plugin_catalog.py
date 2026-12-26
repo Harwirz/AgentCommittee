@@ -11,7 +11,7 @@ from committee.errors import Rejected, require
 NAME = "committee-local"
 PLUGIN = "agent-committee@" + NAME
 # A service-only patch must not invalidate the user's installed desktop plugin.
-PLUGIN_VERSION = "0.5.4"
+PLUGIN_VERSION = "0.6.0"
 
 
 class Catalog:
@@ -55,7 +55,18 @@ class Catalog:
             and items[0]["pluginId"] == PLUGIN
             and Path(items[0]["source"]["path"]).resolve() == self.root / "codex"
             and items[0]["version"]
-            in {"0.2.0", "0.3.0", "0.3.1", "0.4.0", "0.5.0", "0.5.1", "0.5.2", "0.5.3", PLUGIN_VERSION},
+            in {
+                "0.2.0",
+                "0.3.0",
+                "0.3.1",
+                "0.4.0",
+                "0.5.0",
+                "0.5.1",
+                "0.5.2",
+                "0.5.3",
+                "0.5.4",
+                PLUGIN_VERSION,
+            },
             "catalog",
             "已登记的插件版本或来源有变化，请先核对。",
         )

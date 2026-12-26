@@ -5,13 +5,13 @@ from typing import Annotated, Literal
 from pydantic import Field, StringConstraints, field_validator
 
 from .config import Name
-from .contracts import Command, Key, MemberCall, Number, Text
+from .contracts import Addressed, Command, Key, MemberCall, Number, Text
 
 Short = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=300)]
 Criteria = Annotated[list[Short], Field(min_length=1, max_length=16)]
 
 
-class TaskSpec(Command):
+class TaskSpec(Addressed):
     to: Name
     title: Short
     instruction: Text
@@ -24,7 +24,7 @@ class Create(TaskSpec):
 
 
 class Delegate(TaskSpec, MemberCall):
-    """向另一位成员提出独立、可验收的子任务，标明父任务号及当前版本。"""
+    """向可联系的委员委派子任务，to 填 list_members 返回的 agent_id。跨组仅双方组长可直接委派。"""
 
     parent_task_id: Key
     parent_version: Number
@@ -36,7 +36,7 @@ class Current(Command):
 
 
 class GetTask(MemberCall):
-    """查询有权查看的任务、当前版本、验收条件、产物与复核决定。"""
+    """查询本人参与的任务、验收条件、产物与复核决定。needs_reassignment 为真时须请委员长重新指派。"""
 
     task_id: Key
 
@@ -70,7 +70,7 @@ class Submit(Current, MemberCall):
 
 
 class Review(Current, MemberCall):
-    """给出独立复核结论。通过需有证据。退回占用返工次数。分歧交给组长。"""
+    """给出独立复核结论。通过需有证据。退回占用返工次数。分歧交给委员长。"""
 
     result_id: Key
     verdict: Literal["pass", "return", "dispute"]
@@ -84,7 +84,7 @@ class Revise(Current):
     max_rework: int | None = Field(default=None, ge=0, le=10)
 
 
-class Reassign(Current):
+class Reassign(Current, Addressed):
     to: Name
     reviewer: Name
 

@@ -91,7 +91,7 @@ def snapshot(source, destination):
     if keyfile.is_file():
         key = keyfile.read_bytes()
         require(
-            re.fullmatch(rb"acl_[a-zA-Z0-9_-]{43}", key.strip()), "credential", "旧组长密钥文件异常。"
+            re.fullmatch(rb"acl_[a-zA-Z0-9_-]{43}", key.strip()), "credential", "旧委员长密钥文件异常。"
         )
         atomic(destination / "original.dpapi", protect(key))
         require(
@@ -101,7 +101,7 @@ def snapshot(source, destination):
         )
     else:
         require(
-            not (destination / "team.sqlite3").is_file(), "credential", "缺少旧组长凭证，已保留原库。"
+            not (destination / "team.sqlite3").is_file(), "credential", "缺少旧委员长凭证，已保留原库。"
         )
     checksums = {
         str(p.relative_to(destination)): checksum(p) for p in destination.rglob("*") if p.is_file()

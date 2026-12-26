@@ -111,7 +111,7 @@ def refresh(team, program, previous):
                AND d.position>n.after_position AND d.state='queued'), n.after_position) AS position
             FROM native_links n JOIN members m ON m.id=n.agent_id AND m.binding_id=n.binding_id
               AND m.generation=n.generation
-            WHERE n.auto=1 AND m.adapter='codex' AND m.control='team'
+            WHERE n.auto=1 AND m.adapter='codex' AND m.control='team' AND m.link_paused=0
               AND NOT EXISTS (SELECT 1 FROM seat_terms h WHERE h.member=m.id AND h.status!='active' AND h.reminder IS NULL)
               AND (SELECT paused FROM project)=0""").fetchall()
     checks = {}

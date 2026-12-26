@@ -106,7 +106,7 @@ def test_plugin_hook_invocation_in_chinese_directory(registration, account):
     setup.restore(root, data, config)
 
 
-@pytest.mark.parametrize("previous", ["0.3.1", "0.5.2", "0.5.3"])
+@pytest.mark.parametrize("previous", ["0.3.1", "0.5.2", "0.5.3", "0.5.4"])
 def test_real_plugin_manager_in_isolated_profile(registration, tmp_path, monkeypatch, previous):
     from committee.clients import board_setup, desktop
     from committee.clients.plugin_catalog import PLUGIN, PLUGIN_VERSION, Catalog

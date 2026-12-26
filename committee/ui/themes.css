@@ -110,6 +110,7 @@
 @media(min-width:981px) and (max-width:1075px) {
   #discuss .tabs {gap:10px}
   #discuss .tabs #discussionFilter {max-width:68px}
+  #discuss .tabs #discussionFilter.scoped {max-width:112px;font-size:12px;padding-inline:0}
   #discuss .tabs button {font-size:12px}
   #discuss #roomState {display:none}
 }

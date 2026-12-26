@@ -1,6 +1,7 @@
 import {$,esc,pretty} from './views.js';
 import {panel} from './forms.js';
 import {projectPicker} from './settings.js';
+import {initialSeats} from './groups.js';
 
 const pathValue=()=>$('localProject')?.value.trim().replace(/^"|"$/g,'').replace(/[\\/]+$/,'')||'';
 const same=(a,b)=>a.replaceAll('/','\\').toLowerCase()===b.replaceAll('/','\\').toLowerCase();
@@ -9,9 +10,9 @@ export async function create(s,api,send,openPolicy){
   const config=await api('settings?compact=true');
   let number=s.lines.length+1;
   while(s.lines.some(l=>l.name==='连线 '+number))number++;
-  const both=s.members.length===2&&s.members.every(m=>['codex','antigravity'].includes(m.adapter));
-  const manual=both?`<details class="directPair"><summary>已有两段聊天的 ID？直接配对</summary>
-    ${s.members.map(m=>`<label>${pretty(m.agent_id)} 会话 ID<input name="endpoint_${m.agent_id}" autocomplete="off" spellcheck="false" maxlength="36" placeholder="xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx"></label>`).join('')}
+  const seats=initialSeats(s);
+  const manual=seats.length?`<details class="directPair"><summary>已有两段聊天的 ID？直接配对</summary>
+    ${seats.map(m=>`<label>${pretty(m.agent_id)} 会话 ID<input name="endpoint_${m.agent_id}" autocomplete="off" spellcheck="false" maxlength="36" placeholder="xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx"></label>`).join('')}
     <label class="labConsent"><input type="checkbox" name="auto" checked><span>新消息到达时，自动通知这两段原聊天。</span></label></details>`:'';
   const choice=config.personal?`<div class="prep"><label for="localProject">Codex 本地项目 <small>选填</small></label>
     ${projectPicker(config,true)}
@@ -29,7 +30,7 @@ export async function create(s,api,send,openPolicy){
       const direct=$('preference').value==='direct';
       const fields={name:data.name.trim(),line_id:'new',prefer_direct:direct};
       if(!fields.name)throw Error('请填写连线名称');
-      const pairs=s.members.map(m=>[m.agent_id,data['endpoint_'+m.agent_id]?.trim()]).filter(([,value])=>value);
+      const pairs=seats.map(m=>[m.agent_id,data['endpoint_'+m.agent_id]?.trim()]).filter(([,value])=>value);
       if(pairs.length&&$('editor').querySelector('.directPair')?.open){
         if(pairs.length!==2)throw Error('请填写两端的会话 ID，或收起直接配对后再创建。');
         fields.endpoints=Object.fromEntries(pairs);

@@ -94,7 +94,7 @@ def shortcut(folder=None):
     link.SetPath(str(target))
     link.SetWorkingDirectory(str(root))
     link.SetShowCmd(1 if portable else 7)
-    link.SetDescription("打开本机 Agent Committee 组长控制台")
+    link.SetDescription("打开本机 Agent Committee 委员长控制台")
     link.QueryInterface(pythoncom.IID_IPersistFile).Save(str(file), 0)
     return file
 
@@ -231,7 +231,7 @@ def window(root, settings, *, opener=webbrowser.open):
         info = locate(settings)
         require(info, "offline", "服务已停止，请先打开控制台。")
         launcher.copy(launcher.key(directory))
-        status.set("已复制。只粘贴到 " + origin(info["port"]) + " 的组长登录框。")
+        status.set("已复制。只粘贴到 " + origin(info["port"]) + " 的委员长登录框。")
 
     def diagnostics():
         try:
@@ -258,7 +258,7 @@ def window(root, settings, *, opener=webbrowser.open):
             require(layout.active, "offline", "请完成首次启动后再维护数据。")
             if reset:
                 if messagebox.askokcancel(
-                    "重置组长密钥",
+                    "重置委员长密钥",
                     "旧密钥和所有浏览器登录失效。保留连线、历史和直达设置。",
                     parent=root,
                     default="cancel",
@@ -275,13 +275,13 @@ def window(root, settings, *, opener=webbrowser.open):
                 status.set("已恢复升级前入口。请关闭启动器，改用旧版。")
 
     primary = button(actions, "打开控制台", lambda: check_service(open_browser=True))
-    copy_button = button(actions, "复制组长密钥", copy)
+    copy_button = button(actions, "复制委员长密钥", copy)
     copy_button.configure(state="disabled")
     button(actions, "创建桌面快捷方式", lambda: status.set("已创建 " + shortcut().name))
     button(tools, "打开数据目录", show_folder)
     button(tools, "查看诊断", diagnostics)
     maintenance_menu = tk.Menu(root, tearoff=False)
-    maintenance_menu.add_command(label="重置组长密钥…", command=guard(lambda: maintenance(True)))
+    maintenance_menu.add_command(label="重置委员长密钥…", command=guard(lambda: maintenance(True)))
     maintenance_menu.add_command(label="回退到升级前…", command=guard(lambda: maintenance(False)))
     offline = ttk.Menubutton(tools, text="离线维护", menu=maintenance_menu)
     offline.pack(side="left")

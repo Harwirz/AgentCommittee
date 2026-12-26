@@ -1,7 +1,7 @@
 {
   "name": "committee",
   "logo": "assets/logo.svg",
-  "version": "0.3.6",
+  "version": "0.4.0",
   "displayName": "Agent Committee",
-  "description": "在原聊天接收协作请求并与已连接的 Codex 对话。"
+  "description": "将顶层对话接入 Antigravity 委员组，接收编号通知、联系组内委员或由组长与 Codex 协作。"
 }

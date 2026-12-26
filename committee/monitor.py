@@ -44,7 +44,7 @@ def register(server, settings):
     return types.Tool(
         name="open_monitor",
         title="打开团队监视",
-        description="打开本机团队监视页。只提供固定入口，不返回团队内容或组长凭据。",
+        description="打开本机团队监视页。只提供固定入口，不返回团队内容或委员长凭据。",
         inputSchema={"type": "object", "properties": {}, "additionalProperties": False},
         annotations=types.ToolAnnotations(readOnlyHint=True, openWorldHint=False),
         _meta={

@@ -2,7 +2,7 @@
 
 import hmac
 
-from . import binding, trial
+from . import binding, tasks, trial
 from .errors import require
 from .store import digest
 
@@ -25,6 +25,7 @@ def _review_target(db, actor, result_id):
         (result_id, actor["id"], actor["generation"], actor["epoch"]),
     ).fetchone()
     require(result, "scope", "只可补交本代已确认收件、尚未复核的当前版本成果")
+    tasks.require_assignment(db, result["task_id"])
     require(
         not actor["busy"]
         and not db.execute("SELECT paused FROM project").fetchone()[0]
@@ -95,7 +96,7 @@ def check(db, actor, action, data):
     if not scope:
         return
     require(
-        actor["ticket_epoch"] == actor["epoch"], "control", "接管状态已变化，需由组长重新发放本轮凭证"
+        actor["ticket_epoch"] == actor["epoch"], "control", "接管状态已变化，需由委员长重新发放本轮凭证"
     )
     if scope == "sync":
         require(action == "sync", "scope", "本轮凭证需先调用 sync")
@@ -147,7 +148,7 @@ def prompt(project, result, ticket):
     if result.get("task_id"):
         return (
             f"仅限已配对的 {result['agent_id']} 原聊天。你已确认本次收件。"
-            "这是组长补发的单次独立复核凭证。本次只调用一次 agentcommittee 的 review_result，"
+            "这是委员长补发的单次独立复核凭证。本次只调用一次 agentcommittee 的 review_result，"
             "不调用 sync、read_inbox 或其他 MCP 工具。"
             f"project_id={project}，task_id={result['task_id']}，version={result['version']}，"
             f"result_id={result['only']}，ticket={ticket}，request_id 用新的随机编号。"
@@ -155,7 +156,7 @@ def prompt(project, result, ticket):
             "comment 只报可公开的依据。未核验不得通过。不要保存或展示凭证、私聊或标记。"
         )
     common = (
-        f"仅在已配对的 {result['agent_id']} 原聊天使用本次组长授权。调用 agentcommittee MCP，"
+        f"仅在已配对的 {result['agent_id']} 原聊天使用本次委员长授权。调用 agentcommittee MCP，"
         f"project_id={project}，第一步 ticket={ticket}，每步使用不同的随机 request_id，"
         "串行调用，第一步之后仅使用上一步成功返回的 next_ticket 作为下一步的 ticket。"
         "不显示、转发或保存凭证。Antigravity 可用 call_mcp_tool，ServerName=agentcommittee，"
@@ -174,7 +175,7 @@ def prompt(project, result, ticket):
         return common + (
             "仅执行本轮算术测试，不读其他文件，不执行命令。"
             f"{instruction}"
-            "由我现在修改默认加数，仅授权把输入加新加数的结果告知组长。"
+            "由我现在修改默认加数，仅授权把输入加新加数的结果告知委员长。"
             f"最后 reply(reply_to={mid})，正文严格为 M0-RESULT-{number}=结果，用实际编号和数字替换。"
             "只在本窗口显示别名、编号、输入和结果。没有新加数则停止。"
             "我决定临时改成加 "

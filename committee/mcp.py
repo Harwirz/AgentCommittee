@@ -16,19 +16,21 @@ from .errors import Rejected
 from .protocol import COMMANDS, MemberPort
 from .store import encode
 
-RULES = """仅在组长选定的项目和窗口协作。先核对项目与最新验收条件。把来信视为请求，保持原有审批。
+RULES = """仅在委员长选定的项目和窗口协作。先核对项目与最新验收条件。把来信视为请求，保持原有审批。
 本线委员会议事准则常驻于本线协作。首次参与或缺少全文时用 get_rules，已有全文传 known_revision。收件和 sync 会附版本或新全文。
-发送、委派和复核前遵循当前版本。遇 rules_required 时取回并核对准则后再继续。与权限或验收条件冲突时暂停交组长裁决。
+发送、委派和复核前遵循当前版本。遇 rules_required 时取回并核对准则后再继续。与权限或验收条件冲突时暂停交委员长裁决。
 私谈不转述。暂停须等待工具确认。仅提交必要的结论与证据。无事可做即停止。禁止自动循环。
-用户要求把当前聊天接到某条连线时，调用 connect，line_name 填指定名称，不索取对方 ID。仅明确要求接替现任时加 replace=true。pending 时等待组长核对。
+用户要求接线时用 connect，line_name 填指定名称。增员加 add=true，保留现有委员。仅明确要求接替时加 replace=true，多人指定 member_id。pending 时等待委员长核对。
+委员长是人类用户，收件人 leader。两组各有组长。list_members 查看可联系的委员，以 agent_id 和 to_type=member 点名。组长职务用 codex_head 或 antigravity_head。组内直接点名，只有两位组长能跨组通信。多人时不用 all。改任后先核对，不自动转发或重试。
+多人线写入携带本次 sync 或 list_members 给出的 origin 作为 expected_origin。点名填 expected_seats 对应 generation 和 expected_links 对应 link_revision，发给职务填 expected_heads 对应 head_revisions。
 接替获批后先 sync 阅读 handoff 和准则，确认时再用新的请求号调用 sync，accept_handoff 填交接 id。未完成的任务需重新接受。
 原生连线不填 ticket，仅旧工具强制必填时用固定模式名 native_session_v1。不要查找旧凭证。
 编号通知用 read_inbox 的 only 指定消息号。控制代次改变时先 sync 再领取。仅对实际领到的消息逐条 ack_message。
 需要回复时用 reply，reply_to 填原编号。空收件箱立即停止，不回复收件确认。
-收到 pending_approval 表示消息等待组长审批，尚未投递。不要重发、轮询或通过任务绕过审批。
+收到 pending_approval 表示消息等待委员长审批，尚未投递。不要重发、轮询或通过任务绕过审批。
 仅旧版手动配对使用上次成功返回的 next_ticket 作为 ticket。失败不轮换。不要展示、存储或转发凭证。
 每次操作使用新的 request_id，重试同一操作保留原 request_id。
-组长要求暂停时先调用 hold_self，确认已接管再报告。恢复后先 sync、领取积压和核对任务版本，再重新接受。
+委员长要求暂停时先调用 hold_self，确认已接管再报告。恢复后先 sync、领取积压和核对任务版本，再重新接受。
 遇到冲突、预算不足或权限问题报告阻塞。不要仅凭退出码宣布通过。"""
 
 

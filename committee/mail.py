@@ -2,7 +2,7 @@
 
 import secrets
 
-from . import approvals
+from . import approvals, groups, routing
 from .errors import require
 
 
@@ -28,10 +28,20 @@ def enqueue(
     version=None,
     expires_in=None,
     workflow=False,
+    to_type=None,
 ):
-    members = {r["id"] for r in db.execute("SELECT id FROM members")}
-    require(to in members | {"leader", "all"} and to != sender, "recipient", "指定其他成员或全组", 422)
-    targets = members - {sender} if to == "all" else members & {to}
+    system = kind in ("handoff", "probe")
+    targets, roles = routing.resolve(
+        db,
+        sender,
+        to,
+        personal=to_type == "member" or (workflow and to not in ("all", "leader")) or system,
+        system=system,
+    )
+    if task_id and not workflow:
+        from . import tasks
+
+        tasks.require_audience(db, task_id, version, sender, targets)
     mid = uid("M")
     db.execute(
         """INSERT INTO messages(id,sent_at,sender,audience,kind,body,reply_to,task_id,version,expires,sender_generation)
@@ -50,11 +60,12 @@ def enqueue(
             sender,
         ),
     )
+    routing.record(db, mid, sender, targets, roles)
     if targets and sender != "leader" and not workflow and approvals.submit(db, mid, targets):
         return {
             "message_id": mid,
             "delivery_status": "pending_approval",
-            "next": "等待组长审批，尚未投递。无需重发或轮询，sync 可查看近期审批结果。",
+            "next": "等待委员长审批，尚未投递。无需重发或轮询，sync 可查看近期审批结果。",
         }
     return release(db, mid, targets)
 
@@ -69,7 +80,7 @@ def release(db, mid, targets):
     result = {"message_id": mid, "delivery_status": "queued" if targets else "leader_visible"}
     if db.execute("SELECT 1 FROM seat_mail WHERE message_id=?", (mid,)).fetchone():
         result.update(
-            handoff_pending=True, next="消息已留待组长确认交接，尚未交给新对话。请勿重复发送。"
+            handoff_pending=True, next="消息已留待委员长确认交接，尚未交给新对话。请勿重复发送。"
         )
     return result
 
@@ -79,10 +90,18 @@ def decide(db, now, data):
     targets = approvals.decide(db, now, mid, data["approve"])
     if not targets:
         return {"message_id": mid, "delivery_status": "rejected"}
+    routing.validate_approval(db, mid, targets)
     return release(db, mid, targets)
 
 
 def reply_target(db, actor, message_id, now):
+    if actor != "leader":
+        receipt = db.execute(
+            """SELECT d.state FROM delivery d JOIN members m ON m.id=d.recipient
+            WHERE message_id=? AND recipient=? AND d.generation=m.generation""",
+            (message_id, actor),
+        ).fetchone()
+        require(receipt and receipt["state"] in ("claimed", "acked"), "message", "消息不可用", 404)
     msg = db.execute("SELECT * FROM messages WHERE id=?", (message_id,)).fetchone()
     require(msg, "message", "消息不可用", 404)
     if actor == "leader":
@@ -95,14 +114,32 @@ def reply_target(db, actor, message_id, now):
             "尚未放行的消息不能引用回复",
         )
     require(not msg["expires"] or msg["expires"] > now, "expired", "消息已过期")
-    if actor != "leader":
-        receipt = db.execute(
-            """SELECT d.state FROM delivery d JOIN members m ON m.id=d.recipient
-            WHERE message_id=? AND recipient=? AND d.generation=m.generation""",
-            (message_id, actor),
-        ).fetchone()
-        require(receipt and receipt["state"] in ("claimed", "acked"), "audience", "无权回复该消息", 403)
-    if msg["audience"] == "all":
+    if groups.expanded(db) or msg["audience"] in {"heads", *groups.OFFICES}:
+        if actor != "leader":
+            groups.require_retry(db, message_id, actor)
+        if actor == msg["sender"]:
+            recipients = db.execute(
+                "SELECT recipient,stale,recipient_no FROM message_routes WHERE message_id=?",
+                (message_id,),
+            ).fetchall()
+            require(len(recipients) == 1, "audience", "请新建消息并确认收件人，不能重新广播")
+            require(not recipients[0]["stale"], "stale", "原收件权限已变化，请重新发起")
+            target = recipients[0]["recipient"]
+            require(
+                target == "leader"
+                or groups._entry(db, target)["member_no"] == recipients[0]["recipient_no"],
+                "stale",
+                "原收件人已变化，请重新选择",
+            )
+        else:
+            target = msg["sender"]
+            require(
+                target == "leader"
+                or groups._entry(db, target)["generation"] == msg["sender_generation"],
+                "stale",
+                "原发件人已更换，请核对后重新发起",
+            )
+    elif msg["audience"] == "all":
         target = "all"
     elif actor == msg["sender"]:
         target = msg["audience"]

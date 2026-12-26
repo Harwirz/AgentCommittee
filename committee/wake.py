@@ -31,27 +31,35 @@ def reserve(team, adapter, *, eligible=None):
 
 def reserve_in(db, team, adapter, now, *, eligible=None, receiver=None):
     """The ordinary queue and an active native stream compete for the same position."""
+    # Scope a turn's lookup to its exact binding. A stream must not scan the
+    # other members' backlogs every time the service reports a change.
+    scope = "AND n.agent_id=? AND n.binding_id=?" if receiver is not None else ""
+    params = (receiver.member, receiver.binding) if receiver is not None else ()
     rows = db.execute(
-        """SELECT n.*,m.epoch,d.message_id,d.position
+        f"""SELECT n.*,m.epoch,d.message_id,d.position
         FROM native_links n JOIN members m ON m.id=n.agent_id
             AND m.generation=n.generation AND m.binding_id=n.binding_id
         JOIN ready_delivery d ON d.recipient=n.agent_id JOIN messages s ON s.id=d.message_id
         LEFT JOIN tasks t ON t.id=s.task_id
         LEFT JOIN seat_terms h ON h.member=n.agent_id
-        WHERE m.adapter=? AND n.auto=1 AND m.control='team' AND m.busy=0
+        WHERE m.adapter=? {scope} AND n.auto=1 AND m.control='team' AND m.busy=0
             AND (SELECT paused FROM project)=0 AND d.state='queued' AND d.position>n.after_position
             AND (COALESCE(n.last_wake,h.prior_wake) IS NULL OR COALESCE(n.last_wake,h.prior_wake)<=?)
             AND (s.expires IS NULL OR s.expires>?)
             AND (s.task_id IS NULL OR (t.version=s.version AND
                 (t.state NOT IN ('cancelled','completed') OR s.kind IN ('cancel','close'))))
-            AND NOT EXISTS (SELECT 1 FROM delivery other WHERE other.recipient=n.agent_id
-                AND other.state IN ('claimed','delivering','uncertain'))
+            AND NOT EXISTS (SELECT 1 FROM receipt_barriers other WHERE other.recipient=n.agent_id)
             AND NOT EXISTS (SELECT 1 FROM native_wakes w WHERE w.message_id=d.message_id
                 AND w.recipient=d.recipient AND w.position=d.position)
-        ORDER BY d.position,n.agent_id""",
-        (adapter, now - team.settings.wake_gap, now),
+        ORDER BY COALESCE(n.last_wake,h.prior_wake),d.position,n.agent_id""",
+        (adapter, *params, now - team.settings.wake_gap, now),
     ).fetchall()
+    exhausted = None
+    considered = set()
     for row in rows:
+        name = row["agent_id"]
+        if name in considered:
+            continue
         if adapter == "codex":
             owner = native.receiver(team, row) if row["during_turn"] else None
             if owner is not receiver:
@@ -59,13 +67,22 @@ def reserve_in(db, team, adapter, now, *, eligible=None, receiver=None):
         # A probe must still cover this binding and message at reservation time.
         if eligible is not None and not eligible(row):
             continue
-        name = row["agent_id"]
+        considered.add(name)
         count = db.execute(
             "SELECT count(*) FROM native_wakes WHERE recipient=? AND notified>?", (name, now - 600)
         ).fetchone()[0]
         if count >= team.settings.wake_limit:
             db.execute("UPDATE native_links SET auto=0,status='limit' WHERE agent_id=?", (name,))
             team.store.changed(db)
+            continue
+        if exhausted is None:
+            exhausted = native.line_limit(team, db, now)
+        if exhausted:
+            # Keep automatic delivery enabled. A shared budget must not turn
+            # off another member's preferences or consume a queued position.
+            if row["status"] != "line_limit":
+                db.execute("UPDATE native_links SET status='line_limit' WHERE agent_id=?", (name,))
+                team.store.changed(db)
             continue
         try:
             notice = Notice(

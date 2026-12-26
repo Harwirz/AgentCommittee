@@ -23,7 +23,7 @@ def test_owner_permission_cannot_be_claimed_by_a_member(group):
         Principal("member", "owner"),
         Principal("human", "leader"),
     ]:
-        with pytest.raises(Rejected, match="人类组长"):
+        with pytest.raises(Rejected, match="人类委员长"):
             team.admin("pause", data, operator=principal)
     for action in (
         "pause",

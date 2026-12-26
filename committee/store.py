@@ -7,6 +7,7 @@ import time
 from contextlib import contextmanager
 from pathlib import Path
 
+from . import groups
 from .config import Settings
 from .errors import require
 
@@ -42,6 +43,8 @@ def _upgrade_default_names(db, existing, configured):
         "controls": ("agent_id", "actor"),
         "timeline": ("member",),
         "probes": ("agent_id",),
+        "message_routes": ("recipient",),
+        "seat_events": ("member", "actor"),
     }
     for old, new in aliases.items():
         for table, fields in identities.items():
@@ -106,12 +109,31 @@ class Store:
                 db.execute("INSERT INTO project(id) VALUES(?)", (settings.project_id,))
             else:
                 require(project["id"] == settings.project_id, "project", "请为新项目选择独立数据库")
-            existing = {r["id"]: r["adapter"] for r in db.execute("SELECT id,adapter FROM members")}
+            existing = {
+                r["id"]: r["adapter"]
+                for r in db.execute("SELECT id,adapter FROM members WHERE dynamic=0")
+            }
             configured = {m.agent_id: m.adapter for m in settings.members}
             existing = _upgrade_default_names(db, existing, configured)
             require(existing.items() <= configured.items(), "adapter", "已建成员不可静默替换入口或移除")
             for name, adapter in configured.items():
+                require(
+                    not db.execute(
+                        "SELECT 1 FROM members WHERE dynamic=1 AND id=?", (name,)
+                    ).fetchone(),
+                    "adapter",
+                    "配置名称与连线内委员标识冲突",
+                )
                 db.execute("INSERT OR IGNORE INTO members(id,adapter) VALUES(?,?)", (name, adapter))
+            groups.initialize(db)
+            if version < 16:
+                from . import routing
+
+                routing.backfill(db)
+            if version < 17 and groups.expanded(db):
+                from . import tasks
+
+                tasks.seal_versions(db)
             # The first M0 probe used the binding ID as its receipt owner. Preserve its
             # active receipts without recording any additional request bodies.
             legacy = db.execute("""SELECT q.principal,q.request_id,q.digest,m.id FROM requests q

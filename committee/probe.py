@@ -56,7 +56,7 @@ def status(db, row):
 
 def prompt(project, sample):
     return (
-        "本窗口是组长选定的 M0 测试窗口。只调用 agentcommittee MCP。"
+        "本窗口是委员长选定的 M0 测试窗口。只调用 agentcommittee MCP。"
         "Antigravity 可用 call_mcp_tool，ServerName=agentcommittee，"
         "仅允许按需读取 ~/.gemini/antigravity/mcp/agentcommittee/ 下相应工具的 JSON 参数说明。"
         "禁止读取其他文件、访问其他会话、"

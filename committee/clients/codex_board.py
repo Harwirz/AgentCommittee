@@ -66,7 +66,39 @@ def detach(team, receiver):
             team.store.changed(db)
 
 
+def _delay(db, team, receiver, link, now):
+    # Only the existing notification interval needs a timer.
+    last = link["last_wake"]
+    if last is None:
+        prior = db.execute(
+            "SELECT prior_wake FROM seat_terms WHERE member=?", (receiver.member,)
+        ).fetchone()
+        last = prior[0] if prior else None
+    if last is not None:
+        remaining = last + team.settings.wake_gap - now
+        if remaining > 0:
+            return min(HEARTBEAT, remaining)
+    return HEARTBEAT
+
+
 def take(team, receiver):
+    # Board changes are shared with the rest of the application. Idle streams
+    # only read their own index and never acquire a line-wide write lock.
+    with team.store.transaction(write=False) as db:
+        link = native.link_for(db, receiver.member)
+        if not link or native.receiver(team, link) is not receiver:
+            return None, None
+        if (
+            not native.turn_active(team, link)
+            or not db.execute(
+                """SELECT 1 FROM ready_delivery WHERE recipient=?
+               AND state IN ('queued','delivering','claimed') AND position>? LIMIT 1""",
+                (receiver.member, link["after_position"]),
+            ).fetchone()
+        ):
+            return None, _delay(db, team, receiver, link, team.clock())
+    # Check again at the reservation boundary. An unlink, a newer turn or a
+    # competing delivery path may have won since the read above.
     with team.store.transaction() as db:
         link = native.link_for(db, receiver.member)
         if not link or native.receiver(team, link) is not receiver:
@@ -74,19 +106,7 @@ def take(team, receiver):
         now = team.clock()
         team._expire(db, now)
         notice = wake.reserve_in(db, team, "codex", now, receiver=receiver)
-        # A subsequent release or receipt wakes the stream. Only an existing
-        # rate-limit interval needs a local timer. Never poll or wake the model.
-        last = link["last_wake"]
-        if last is None:
-            prior = db.execute(
-                "SELECT prior_wake FROM seat_terms WHERE member=?", (receiver.member,)
-            ).fetchone()
-            last = prior[0] if prior else None
-        if not notice and last is not None:
-            remaining = last + team.settings.wake_gap - now
-            if remaining > 0:
-                return None, min(HEARTBEAT, remaining)
-        return notice, HEARTBEAT
+        return notice, HEARTBEAT if notice else _delay(db, team, receiver, link, now)
 
 
 def frame(project, watch, notice):

@@ -32,7 +32,7 @@ async function post(path,data,auth='') {
   });
   const result=await response.json();
   if(!response.ok) {
-    const error=Error(result.message||'组长凭据无效，请核对登录入口');
+    const error=Error(result.message||'委员长凭据无效，请核对登录入口');
     error.revoked=response.status===401;
     throw error;
   }

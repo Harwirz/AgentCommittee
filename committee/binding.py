@@ -47,6 +47,8 @@ def issue(db, name, code, until):
 
 
 def redeem(db, code, now):
+    from . import groups
+
     row = db.execute(
         "SELECT * FROM members WHERE code_hash=? AND code_until>?", (digest(code), now)
     ).fetchone()
@@ -56,6 +58,7 @@ def redeem(db, code, now):
         "UPDATE members SET code_hash=NULL,code_until=NULL,binding_id=? WHERE id=?",
         (binding_id, row["id"]),
     )
+    groups.connected(db, now, row["id"])
     return member(db, row["id"])
 
 
@@ -67,7 +70,7 @@ def authenticate(db, ticket, now):
     require(
         row and ticket.startswith("act_"),
         "invalid_ticket",
-        "单次凭证无效。请在目标窗口使用最新凭证，或由组长重新配对",
+        "单次凭证无效。请在目标窗口使用最新凭证，或由委员长重新配对",
         401,
     )
     return row

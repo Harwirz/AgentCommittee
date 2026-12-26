@@ -1,5 +1,6 @@
 import {$,esc,pretty,label,button,mini,icon,date,opt,receiptLabel} from './views.js';
 import {panel,confirmBox} from './forms.js';
+import {audienceName,initialSeats,memberName,memberTitle,recipientName,senderName} from './groups.js';
 
 const when=at=>new Date(at*1000).toLocaleString('zh-CN',{month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit',hour12:false});
 const tally=line=>`${line.message_count} 条消息 · ${line.task_count} 个任务`;
@@ -11,8 +12,8 @@ function status(line) {
   if(line.ended!=null) return '已解绑';
   if(line.detached) return '待解绑';
   if(line.vacant?.length) return '等待接任';
-  if(line.linked.length===2) return '已连接';
-  if(line.bound.length===2) return '已配对';
+  if((line.connected_groups||line.linked).length===2) return '已连接';
+  if((line.bound_groups||line.bound).length===2) return '已配对';
   return line.bound.length?'待接入另一端':'待配对';
 }
 function item(line,id,duplicate){
@@ -63,10 +64,10 @@ export function renderLines(s){
   $('proposals').hidden=!proposals.length;
   $('proposals').innerHTML=proposals.map(p=>{
     const {note,blocked,choose}=destination(s,p);
-    return `<article class="invitation"><strong>${p.replace?'接替申请':'连线申请'}</strong>
+    return `<article class="invitation"><strong>${p.add?'入组申请':p.replace?'接替申请':'连线申请'}</strong>
       <p>${esc(note)}</p>
-      ${p.targets.map(t=>`<div class="titleLine"><span>${pretty(t.agent_id)}</span><code>…${esc(t.suffix)}</code></div>`).join('')}
-      <div class="row">${blocked?'':button('approveLink',choose?'选择连线':p.replace?'核对接替':'确认连线','link',p.id,'primary small')}${button('declineLink','忽略','',p.id,'small')}</div>
+      ${p.targets.map(t=>`<div class="titleLine"><span>${p.add?pretty(t.agent_id)+' 委员组':p.replace&&p.candidates?.[s.line.id]!=null?esc(memberName(s,t.agent_id)):pretty(t.agent_id)}</span><code>…${esc(t.suffix)}</code></div>`).join('')}
+      <div class="row">${blocked?'':button('approveLink',choose?'选择连线':p.add?'确认入组':p.replace?'核对接替':'确认连线','link',p.id,'primary small')}${button('declineLink','忽略','',p.id,'small')}</div>
     </article>`;
   }).join('');
   const line=s.line, closed=line.ended!=null;
@@ -80,7 +81,7 @@ export function renderLines(s){
   $('left').classList.toggle('pending',!!proposals.length);
   $('mobile').querySelector('[data-panel=left]').textContent=proposals.length?`连线 (待确认 ${proposals.length})`:'连线';
   $('roomState').textContent=line.empty?'':status(line);
-  $('roomState').classList.toggle('connected', !closed && !line.detached && line.linked.length===2);
+  $('roomState').classList.toggle('connected', !closed && !line.detached && (line.connected_groups||line.linked).length===2);
   $('roomState').hidden=line.empty;
   $('workspace').classList.toggle('historical',closed);
   $('readOnly').hidden=!closed;
@@ -92,7 +93,7 @@ export function renderLines(s){
     <div class="lineTitle">${esc(line.name)}${mini('renameLine','重命名','edit',line.id)}</div>
     <small>${tally(line)}</small>
     ${s.library&&!closed&&line.bound.length+(line.vacant?.length||0)<s.members.length?button('copyJoin','复制接入指令','copy','','small copyJoin'):''}
-    ${closed?`<div class="pastMembers">${s.members.map(m=>pretty(m.agent_id)).join('  /  ')}</div>
+    ${closed?`<div class="pastMembers">${s.members.map(m=>esc(memberTitle(m))).join('  /  ')}</div>
     <div class="datePair"><span>${line.source==='line'?'创建时间':'首条记录'}</span>${date(line.created)}</div>
     <div class="datePair"><span>${line.source==='line'?'解绑时间':'末条记录'}</span>${date(line.ended)}</div>
     <div class="row wrap">${button('archiveLine',line.archived?'取消归档':'归档','archive',line.id,'small')}
@@ -104,12 +105,15 @@ function destination(s,p){
   const available=l=>p.targets.every(t=>!l.bound.includes(t.agent_id));
   if(p.line_name){
     const matching=live.filter(l=>l.name===p.line_name);
-    const options=matching.filter(l=>p.candidates[l.id]===l.version && (p.replace?l.bound.includes(p.targets[0].agent_id):(p.line_id===l.id||available(l))));
+    const options=matching.filter(l=>Object.hasOwn(p.candidates,l.id)&&
+      (p.add?p.candidates[l.id]===l.join_revision:p.candidates[l.id]===l.version&&
+        (p.replace?l.bound.includes(p.targets[0].agent_id):(p.line_id===l.id||available(l)))));
     const title='「'+p.line_name+'」';
+    if(!options.length&&p.needs_member)return {blocked:true,note:title+'有多位委员，请在对应委员菜单复制接替指令，或另行申请入组。'};
     if(!options.length) return {blocked:true,note:title+'没有可用的匹配席位。请核对名称和占用情况后重新申请。'};
     if(matching.length!==1||Object.keys(p.candidates).length!==1)
       return {choose:true,options,note:title+'有同名连线，请手动选择。'};
-    return {id:options[0].id,note:(p.replace?'申请接替':'申请接入')+title+'，请核对聊天尾号。'};
+    return {id:options[0].id,note:p.add?'加入'+title+'，请核对尾号。现有接线不变。':(p.replace?'申请接替':'申请接入')+title+'，请核对聊天尾号。'};
   }
   if(p.line_id) {
     const match=live.find(l=>l.id===p.line_id);
@@ -128,7 +132,7 @@ export function approve(s,id,send,review){
   const connect=line_id=>{
     const submit=(remind=false)=>send('decide_link',{line_id,proposal:id,approve:true,remind});
     const line=s.lines.find(l=>l.id===line_id);
-    return p.replace||line?.vacant?.includes(p.targets[0].agent_id)?review(line_id,p,submit):submit();
+    return !p.add&&(p.replace||line?.vacant?.includes(p.targets[0].agent_id))?review(line_id,p,submit):submit();
   };
   if(!target.choose) return connect(target.id);
   const first=p.line_name?'<option value="" selected disabled>选择同名连线</option>':opt('new','＋ 新建连线','new');
@@ -136,8 +140,8 @@ export function approve(s,id,send,review){
     ${p.targets.map(t=>`<div class="titleLine">${pretty(t.agent_id)} <code>…${esc(t.suffix)}</code></div>`).join('')}
     <label>接入位置<select name="target" required>
       ${first}${target.options.map(l=>opt(l.id,l.name+' · '+status(l)+' · '+when(l.created)+' · '+l.id.slice(-6))).join('')}
-    </select></label><p class="note">接入现有连线时，该聊天可以领取分配给它的待收消息。</p>`,
-    '确认连线',form=>connect(form.target));
+    </select></label><p class="note">${p.add?'新增一位独立委员，现有接线保持不变。':'接入现有连线时，该聊天可以领取分配给它的待收消息。'}</p>`,
+    p.add?'确认入组':'确认连线',form=>connect(form.target));
 }
 
 function management(line,s){
@@ -159,15 +163,15 @@ export function lineAction(s,action,id,send,download){
   if(action==='newLine') {
     let number=s.lines.length+1;
     while(s.lines.some(l=>l.name==='连线 '+number)) number++;
-    const both=s.members.length===2 && s.members.every(m=>['codex','antigravity'].includes(m.adapter));
-    const manual=both?`<details class="directPair"><summary>已有两段聊天的 ID？直接配对</summary>
-      ${s.members.map(m=>`<label>${pretty(m.agent_id)} 会话 ID<input name="endpoint_${m.agent_id}" autocomplete="off" spellcheck="false" maxlength="36" placeholder="xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx"></label>`).join('')}
+    const seats=initialSeats(s);
+    const manual=seats.length?`<details class="directPair"><summary>已有两段聊天的 ID？直接配对</summary>
+      ${seats.map(m=>`<label>${pretty(m.agent_id)} 会话 ID<input name="endpoint_${m.agent_id}" autocomplete="off" spellcheck="false" maxlength="36" placeholder="xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx"></label>`).join('')}
       <label class="labConsent"><input type="checkbox" name="auto" checked><span>新消息到达时，自动通知这两段原聊天。</span></label></details>`:'';
     panel('新建连线',`<label>连线名称<input name="name" required maxlength="100" placeholder="例如，自然语言处理" value="连线 ${number}"></label>
       <p class="note">先建连线，再分别在两个新聊天里说「用 committee 把当前聊天接到『连线名称』」。回这里核对两端尾号即可，无需交换 ID。</p>${manual}`,
       '创建连线',d=>{
         const fields={name:d.name.trim(),line_id:'new'};
-        const pairs=s.members.map(m=>[m.agent_id,d['endpoint_'+m.agent_id]?.trim()]).filter(([,value])=>value);
+        const pairs=seats.map(m=>[m.agent_id,d['endpoint_'+m.agent_id]?.trim()]).filter(([,value])=>value);
         if(pairs.length && $('editor').querySelector('.directPair')?.open){
           if(pairs.length!==2) throw Error('请填写两端的会话 ID，或收起直接配对后再创建。');
           fields.endpoints=Object.fromEntries(pairs);
@@ -203,14 +207,14 @@ export function lineAction(s,action,id,send,download){
 export function deliveryDetails(s,id){
   const msg=s.messages.find(m=>m.id===id);
   if(!msg) return;
-  panel('投递详情',`<p>${pretty(msg.sender)} → ${pretty(msg.audience)}<br><small>${date(msg.sent_at)} · ${esc(msg.id)}</small></p>
-    ${msg.approval==='approved'?`<p>组长通过 · ${date(msg.approval_at)}</p>`:''}
+  panel('投递详情',`<p>${esc(senderName(msg))} → ${esc(audienceName(msg))}<br><small>${date(msg.sent_at)} · ${esc(msg.id)}</small></p>
+    ${msg.approval==='approved'?`<p>委员长通过 · ${date(msg.approval_at)}</p>`:''}
     <div class="modalBody" data-live-receipt="${esc(id)}" aria-live="polite"></div>`);
   refreshDelivery(s);
 }
 
 function deliveryHint(s,d) {
-  if(receiptLabel(s,d)==='待交接') return '旧积压或对前任的回复。组长可在成员栏的「交接」中选择是否交给接任对话。';
+  if(receiptLabel(s,d)==='待交接') return '旧积压或对前任的回复。委员长可在成员栏的「交接」中选择是否交给接任对话。';
   if(s.line.ended!=null) return '';
   const adapter=s.members.find(m=>m.agent_id===d.recipient)?.adapter;
   const pending=s.seat_terms?.some(t=>t.member===d.recipient&&t.status==='waiting'&&t.reminder===d.message_id);
@@ -243,7 +247,7 @@ export function refreshDelivery(s){
   const since=msg.approval_at??msg.sent_at;
   const html=s.deliveries.filter(d=>d.message_id===msg.id).map(d=>{
     const hint=deliveryHint(s,d);
-    return `<div class="record"><div class="titleLine"><strong>${pretty(d.recipient)}</strong>${receiptLabel(s,d)}</div>
+    return `<div class="record"><div class="titleLine"><strong>${esc(recipientName(msg,d.recipient))}</strong>${receiptLabel(s,d)}</div>
       ${hint?`<p>${hint}</p>`:''}
       ${d.note?`<p class="warning">${esc(d.note)}</p>`:''}
       ${stages.map(([key,name])=>d[key]?`<p>${name} · ${date(d[key])}</p>`:'').join('')}

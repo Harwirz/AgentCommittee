@@ -126,6 +126,9 @@ def overview(team, channels, line_id=None, *, waiting=None):
     checks = channels.get("routes", {})
     for member in state["members"]:
         link = member.get("native")
+        if link and member.get("link_paused"):
+            link["route"] = "paused"
+            continue
         if not link or not link["auto"]:
             continue
         adapter = member["adapter"]
@@ -242,6 +245,7 @@ def make_app(
             return FileResponse(EXERCISES / "controls.js")
         if file not in {
             "app.js",
+            "groups.js",
             "access.js",
             "app.css",
             "themes.css",
