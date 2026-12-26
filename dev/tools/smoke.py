@@ -181,7 +181,7 @@ def check(archive, scratch):
                     raise TimeoutError("Isolated service unavailable")
                 assert "findLine" in client.get("/").text
                 assert client.get("/assets/lines.js").is_success
-                for asset in ("onboarding.js", "rules.js", "settings.js", "seats.js"):
+                for asset in ("onboarding.js", "rules.js", "settings.js", "seats.js", "groups.js"):
                     assert client.get("/assets/" + asset).is_success
                 assert client.get("/assets/timeline.js").status_code == 404
                 assert client.get("/api/state").status_code == 401
@@ -211,8 +211,16 @@ def check(archive, scratch):
                 names = {tool["name"] for tool in listing["result"]["tools"]}
                 assert "check_wake" in names and not {"codex_checkpoint", "set_turn_mode"} & names
                 assert not {"release_seat", "replace_seat", "transfer_mail"} & names
+                assert not {"appoint_head", "rename_member", "set_link_paused"} & names
                 schemas = {tool["name"]: tool["inputSchema"] for tool in listing["result"]["tools"]}
-                assert "replace" in schemas["connect"]["properties"]
+                assert {"add", "member_id", "replace"} <= schemas["connect"]["properties"].keys()
+                assert {
+                    "expected_origin",
+                    "expected_heads",
+                    "expected_links",
+                    "expected_seats",
+                    "to_type",
+                } <= schemas["send_message"]["properties"].keys()
                 assert {"accept_handoff", "include_handoff"} <= schemas["sync"]["properties"].keys()
                 assert (
                     "get_rules" in names
@@ -289,6 +297,20 @@ def check(archive, scratch):
                     lid = post("create_line", name="交接演练", endpoints=initial, auto=False)["line_id"]
                     where = "/api/state?line_id=" + lid
                     original = client.get(where).raise_for_status().json()
+                    assert {g["group_id"]: g["head_id"] for g in original["groups"]} == {
+                        "codex": "codex",
+                        "antigravity": "antigravity",
+                    }
+                    post(
+                        "rename_member",
+                        line_id=lid,
+                        agent_id="codex",
+                        alias="复核员",
+                        expected_revision=original["members"][0]["profile_revision"],
+                    )
+                    original = client.get(where).raise_for_status().json()
+                    assert original["members"][0]["alias"] == "复核员"
+                    assert not original["members"][1]["alias"]
                     keys = ("agent_id", "generation", "binding_id", "epoch")
                     post(
                         "release_seat",

@@ -1,3 +1,3 @@
-"""Agent Committee. A single leader, explicitly shared work, no chat ingestion."""
+"""Agent Committee. One chair, two member groups and explicitly shared work."""
 
-__version__ = "1.4.0"
+__version__ = "2.0.0"

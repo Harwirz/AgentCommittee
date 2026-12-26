@@ -6,7 +6,7 @@
 
 总而言之在 **Codex 桌面端** 和 **Antigravity App** 各选一个或多个聊天，让委员们分工、讨论、互相复核。你担任委员长，在浏览器里查看进度、处理分歧。
 
-> **开发分支**　[委员组操作说明](docs/committee-groups.md)适用于本分支。已发布的 Windows v1.4.0 每侧仍只有一个席位。请在隔离数据目录中试用本分支。
+> **升级到 v2.0.0**　请先停服并[完整备份数据](docs/storage.md)。原两侧委员分别成为本组组长。想保留原对话并接入新委员，请看[委员组操作说明](docs/committee-groups.md)。
 
 [![License: MITNC-1.0](https://img.shields.io/badge/License-MITNC--1.0-red.svg)](https://github.com/Harwirz/AgentCommittee/blob/main/LICENSE)
 
@@ -62,7 +62,7 @@ flowchart TB
 | Windows 便携版 | 在 [Releases](https://github.com/Harwirz/AgentCommittee/releases) 查看发布附件。完整解压 `AgentCommittee-版本号-windows-x64.zip` 到固定目录，双击 `AgentCommittee\AgentCommittee.exe`。无需另装 Python 或 Conda。 |
 | 从源码运行 | 按[开发说明](dev/README.md#运行开发版)准备 Conda 环境 `Quantum`，在仓库根目录运行 `.\scripts\Install.cmd` 安装依赖，再运行 `.\AgentCommittee.cmd`。 |
 
-在启动器点击「打开控制台」。首次登录时，点「复制委员长密钥」（v1.4.0 为「复制组长密钥」），只粘贴到启动器打开的本机控制台。个人电脑可选择保持登录 30 天。
+在启动器点击「打开控制台」。首次登录时，点「复制委员长密钥」，只粘贴到启动器打开的本机控制台。个人电脑可选择保持登录 30 天。
 
 在登录页或工作组顶部点击太阳、月亮按钮，可以切换「辉环」深色和「远波」浅色外观。浏览器会记住选择，切换时保留未发送的草稿。
 
@@ -94,7 +94,7 @@ flowchart TB
 ### 5. 日常管理
 
 - **收件排查**　新连线默认「直达优先」。Codex 显示「本轮已接入」时可以在当前轮收件，显示「当前走队列」时通知会在原聊天排队。Antigravity 需要 Sidecar 在线。迟迟没有回执时，先看[连接诊断](docs/native.md#如何安全重测)，避免重复发送。
-- **审批范围**　逐条审批覆盖委员互发的消息、回复和群发。组长指令、任务流程和收件回执照常运行。切回自动放行后，已有待审消息仍需单独处理。
+- **审批范围**　逐条审批覆盖委员互发的消息、回复和群发。委员长指令、任务流程和收件回执照常运行。切回自动放行后，已有待审消息仍需单独处理。
 - **历史与备份**　数据保存在当前账户的 `%LOCALAPPDATA%\AgentCommittee`。在连线旁的「更多」中可改名、打开目录或导出。解绑后可归档或确认删除。导出文件可能包含定向消息，请妥善保管。
 - **关闭与升级**　关闭浏览器或启动器后，后台服务仍会运行。升级前请等待收发完成，在「设置 → 服务」停服，按[备份与恢复说明](docs/storage.md)保存数据。
 
