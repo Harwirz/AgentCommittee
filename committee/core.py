@@ -5,7 +5,7 @@ import secrets
 import time
 from pathlib import Path
 
-from . import approvals, binding, control, handoff, mail, native, probe, rules, tasks
+from . import approvals, binding, control, handoff, mail, native, probe, rules, seats, tasks
 from .adapters import ADAPTERS, timing
 from .authority import OWNER, require_chair
 from .config import Settings
@@ -61,6 +61,8 @@ class Team:
 
     def admin(self, action, params, *, operator=OWNER, initialize_rules=False):
         rid, data = self._validate(ADMIN, action, params)
+        if data.get("expected_seats") is None:
+            data.pop("expected_seats", None)  # Preserve idempotency for older consoles.
         with self.store.transaction() as db:
             now = self.clock()
             principal = require_chair(
@@ -93,11 +95,24 @@ class Team:
                         "原聊天已连线，无需本轮凭证",
                     )
                     return handoff.issue(db, now, self.settings, data, ticket)
+                if action in {"issue_pair", "probe"}:
+                    require(
+                        not seats.term(db, data["agent_id"]), "seat", "交接席位仅支持已核实的原聊天接入"
+                    )
                 if action == "probe":
                     return probe.issue(db, now, self.settings, data["agent_id"], code)
                 if action == "issue_pair":
                     return binding.issue(db, data["agent_id"], code, now + self.settings.pair_seconds)
                 if action == "unbind":
+                    row = binding.member(db, data["agent_id"])
+                    seats.log(
+                        db,
+                        now,
+                        row["id"],
+                        "unbind",
+                        old=row["generation"],
+                        before=native.tail(self, db, row),
+                    )
                     return binding.revoke(db, data["agent_id"])
                 if action == "set_approval_mode":
                     return approvals.set_mode(db, data)
@@ -107,7 +122,18 @@ class Team:
                     return control.admin(db, now, self.settings, action, data)
                 if action in TASK_ADMIN:
                     return tasks.Tasks(db, now, self.settings).admin(action, data)
-                return self._post(db, now, "leader", action, data)
+                post = data.copy()
+                expected = post.pop("expected_seats", None)
+                if expected is not None:
+                    require(
+                        all(
+                            binding.member(db, name)["generation"] == gen
+                            for name, gen in expected.items()
+                        ),
+                        "stale",
+                        "收件对话已变化，请刷新并重新核对草稿",
+                    )
+                return self._post(db, now, "leader", action, post)
 
             result = remember(db, principal, rid, [action, data], execute)
             self.store.changed(db)
@@ -189,19 +215,22 @@ class Team:
 
     def _member_call(self, db, now, actor, action, rid, data, waiting, direct):
         control.gate(db, actor, action)
+        seats.gate(db, actor, action, data, direct)
         handoff.check(db, actor, action, data)
         if action == "get_rules":
             require(direct, "native_identity", "议事准则仅供已确认的原聊天取得。", 403)
             return rules.receive(db, actor, now, explicit=True, known=data["known_revision"])
         if action == "sync":
-            return control.sync(db, actor)
+            extra = seats.sync(db, actor, now, data["accept_handoff"], direct, data["include_handoff"])
+            return {**control.sync(db, actor), **extra}
         if action == "get_task":
             return tasks.detail(db, data["task_id"], actor["id"])
         if action == "list_members":
             return {
                 "members": [
-                    {"agent_id": r["id"], "available": r["control"] == "team"}
-                    for r in db.execute("SELECT id,control FROM members ORDER BY id")
+                    {"agent_id": r["id"], "available": r["control"] == "team" and not r["pending_seat"]}
+                    for r in db.execute("""SELECT id,control,EXISTS(SELECT 1 FROM seat_terms
+                        WHERE member=members.id AND status!='active') AS pending_seat FROM members ORDER BY id""")
                 ]
             }
 
@@ -332,7 +361,7 @@ class Team:
             counts = {
                 r[0]: r[1]
                 for r in db.execute(
-                    "SELECT state,count(*) FROM delivery WHERE recipient=? GROUP BY state",
+                    "SELECT state,count(*) FROM ready_delivery WHERE recipient=? GROUP BY state",
                     (config.agent_id,),
                 )
             }
@@ -342,6 +371,8 @@ class Team:
                     "capabilities": ADAPTERS[config.adapter].capabilities(),
                     "actual_model": "未核实",
                     "native": link,
+                    "suffix": native.tail(self, db, row),
+                    "has_seat": bool(row["target_hash"]),
                     "timing": timing(row, now, project["paused"], link),
                     "review_entry": (row["ticket_scope"] or "").startswith("R-"),
                     "entry_pending": (
@@ -384,6 +415,9 @@ class Team:
             "members": roster,
             "link_requests": native.proposals(self, db, now),
             "messages": approvals.history(db),
+            "seat_events": [dict(r) for r in db.execute("SELECT * FROM seat_events ORDER BY n")],
+            "seat_terms": [dict(r) for r in db.execute("SELECT * FROM seat_terms ORDER BY member")],
+            "seat_mail": [dict(r) for r in db.execute("SELECT * FROM seat_mail ORDER BY rowid")],
             "deliveries": [
                 dict(r)
                 for r in db.execute(

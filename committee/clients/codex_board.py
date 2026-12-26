@@ -76,8 +76,14 @@ def take(team, receiver):
         notice = wake.reserve_in(db, team, "codex", now, receiver=receiver)
         # A subsequent release or receipt wakes the stream. Only an existing
         # rate-limit interval needs a local timer. Never poll or wake the model.
-        if not notice and link["last_wake"] is not None:
-            remaining = link["last_wake"] + team.settings.wake_gap - now
+        last = link["last_wake"]
+        if last is None:
+            prior = db.execute(
+                "SELECT prior_wake FROM seat_terms WHERE member=?", (receiver.member,)
+            ).fetchone()
+            last = prior[0] if prior else None
+        if not notice and last is not None:
+            remaining = last + team.settings.wake_gap - now
             if remaining > 0:
                 return None, min(HEARTBEAT, remaining)
         return notice, HEARTBEAT
@@ -132,7 +138,7 @@ class Board:
                 detach(*stream.subscription)
 
     def admin(self, action, params, operator):
-        if action not in {"create_line", "decide_link", "link_native"}:
+        if action not in {"create_line", "decide_link", "link_native", "replace_seat"}:
             return self.lines.admin(action, params, operator=operator)
         with self.lines.lock:
             result = self.lines.admin(action, params, operator=operator)

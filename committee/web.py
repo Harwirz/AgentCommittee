@@ -119,9 +119,9 @@ class LocalOnly:
         await self.app(scope, receive, respond)
 
 
-def overview(team, channels, line_id=None):
+def overview(team, channels, line_id=None, *, waiting=None):
     """Join a transient capability check to the current link, never to a previous one."""
-    state = team.state(line_id) if isinstance(team, Lines) else team.state()
+    state = team.state(line_id, waiting=waiting) if isinstance(team, Lines) else team.state()
     state["lab_available"] = EXERCISES is not None
     checks = channels.get("routes", {})
     for member in state["members"]:
@@ -129,7 +129,9 @@ def overview(team, channels, line_id=None):
         if not link or not link["auto"]:
             continue
         adapter = member["adapter"]
-        if adapter == "codex" and link.get("turn_active"):
+        if link.get("awaiting_handoff"):
+            route = "handoff"
+        elif adapter == "codex" and link.get("turn_active"):
             route = "ready"
         elif not channels.get(adapter):
             route = "offline"
@@ -249,6 +251,7 @@ def make_app(
             "lines.js",
             "settings.js",
             "rules.js",
+            "seats.js",
             "onboarding.js",
             "forms.js",
             "views.js",
@@ -292,7 +295,7 @@ def make_app(
     def state(line_id: str | None = None):
         try:
             return {
-                **overview(lines, channels(), line_id),
+                **overview(lines, channels(), line_id, waiting=board.waiting),
                 "management": panel is not None,
                 "library": bool(lines.library),
             }

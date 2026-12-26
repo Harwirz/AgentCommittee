@@ -48,7 +48,15 @@ class RestoreRules(ChangeRules):
 
 
 ACTIONS = {"save_rules": EditRules, "publish_rules": EditRules, "restore_rules": RestoreRules}
-WRITES = {"send_message", "reply", "delegate_task", "respond_task", "submit_result", "review_result"}
+WRITES = {
+    "accept_handoff",
+    "send_message",
+    "reply",
+    "delegate_task",
+    "respond_task",
+    "submit_result",
+    "review_result",
+}
 
 
 def latest(db):

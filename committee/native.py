@@ -7,7 +7,7 @@ import secrets
 from cryptography.exceptions import InvalidTag
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
-from . import adapters, binding, contracts
+from . import adapters, binding, contracts, seats
 from .errors import Rejected, require
 from .store import encode, remember
 
@@ -53,7 +53,18 @@ def link_for(db, name):
     return db.execute("SELECT * FROM native_links WHERE agent_id=?", (name,)).fetchone()
 
 
-def configure(team, db, now, action, data):
+def tail(team, db, row):
+    if not row["binding_id"]:
+        return None
+    previous = seats.suffix(db, row["id"])
+    if previous:
+        return previous
+    # Older installations have no seat log until the first change.
+    link = link_for(db, row["id"])
+    return open_target(team, link, row["adapter"])[-8:] if link else None
+
+
+def configure(team, db, now, action, data, *, replacing=False, source="leader"):
     if action == "decide_link":
         return decide(team, db, now, data)
     name = data["agent_id"]
@@ -69,6 +80,15 @@ def configure(team, db, now, action, data):
     previous = link_for(db, name)
     if action == "unlink_native":
         require(previous, "link", "当前没有原生连线")
+        seats.log(
+            db,
+            now,
+            name,
+            "disconnect",
+            actor=source,
+            old=row["generation"],
+            before=open_target(team, previous, row["adapter"])[-8:],
+        )
         # Retain the original manual binding and any intervention lock. Stopping
         # the route is not permission to reclaim a possibly delivered message.
         db.execute("DELETE FROM native_links WHERE agent_id=?", (name,))
@@ -116,7 +136,13 @@ def configure(team, db, now, action, data):
         "duplicate",
         "同一个聊天不能绑定两位成员",
     )
-    if not row["binding_id"]:
+    arrival = seats.term(db, name)
+    allow_wake = data["auto"]
+    if arrival and arrival["status"] == "vacant":
+        # Never turn a muted seat back on through re-pairing, even from an old tab.
+        allow_wake = allow_wake and bool(arrival["wake_enabled"])
+    reconnect = bool(row["binding_id"])
+    if not reconnect:
         db.execute(
             "UPDATE members SET generation=generation+1,binding_id=? WHERE id=?",
             ("B-" + secrets.token_hex(12), name),
@@ -139,9 +165,10 @@ def configure(team, db, now, action, data):
             seal(team, row, target),
             now,
             row["epoch"],
-            data["auto"],
+            allow_wake,
         ),
     )
+    seats.connected(db, now, row, target[-8:], replacing=replacing, reconnect=reconnect)
     return {
         "agent_id": name,
         "linked": True,
@@ -190,7 +217,14 @@ def public(team, db, row):
     link = link_for(db, row["id"])
     if not link:
         return None
+    pending = (
+        db.execute(
+            "SELECT 1 FROM seat_terms WHERE member=? AND status='waiting'", (row["id"],)
+        ).fetchone()
+        is not None
+    )
     return {
+        "awaiting_handoff": pending,
         "auto": bool(link["auto"]),
         "verified_at": link["verified_at"],
         "linked_at": link["linked_at"],
@@ -201,7 +235,7 @@ def public(team, db, row):
         **(
             {
                 "turn_mode": turn_mode(link),
-                "turn_active": turn_active(team, link),
+                "turn_active": not pending and turn_active(team, link),
                 "turn_connected": receiver(team, link) is not None,
             }
             if row["adapter"] == "codex"
@@ -222,7 +256,7 @@ def _request_targets(team, row):
         raise Rejected("proposal", "申请已失效，请重新发起") from exc
 
 
-def proposals(team, db, now):
+def proposals(team, db, now, waiting=None):
     result = []
     for row in db.execute("SELECT * FROM link_requests WHERE expires>? ORDER BY created", (now,)):
         try:
@@ -232,6 +266,7 @@ def proposals(team, db, now):
         named = {}
         if "line_name" in targets[0]:
             named = {
+                **({"replace": True} if targets[0].get("replace") else {}),
                 "line_name": targets[0]["line_name"],
                 "candidates": {key: seat["version"] for key, seat in targets[0]["candidates"].items()},
             }
@@ -241,6 +276,16 @@ def proposals(team, db, now):
                 "expires": row["expires"],
                 "line_id": targets[0].get("line_id"),
                 **named,
+                **(
+                    {"turn_waiting": targets[0]["conversation_id"] in waiting}
+                    if waiting is not None
+                    and len(targets) == 1
+                    and any(
+                        m.agent_id == targets[0]["agent_id"] and m.adapter == "codex"
+                        for m in team.settings.members
+                    )
+                    else {}
+                ),
                 "targets": [
                     {"agent_id": t["agent_id"], "suffix": t["conversation_id"][-8:]} for t in targets
                 ],
@@ -273,6 +318,10 @@ def connect(team, identity, params, *, resolve=None):
     rid, data = team._validate({"connect": contracts.Connect}, "connect", params)
     require(identity, "identity", "需要核实原聊天", 403)
     name = data.get("line_name")
+    replacing = data.get("replace", False)
+    require(not replacing or name, "choice", "接替申请必须指定连线名称", 422)
+    if not replacing:
+        data.pop("replace", None)  # Preserve fingerprints from earlier clients.
     if name is None:
         data.pop("line_name", None)  # Preserve request fingerprints from older clients.
     else:
@@ -301,7 +350,7 @@ def connect(team, identity, params, *, resolve=None):
         )
         require(addresses[0][1] != addresses[1][1], "duplicate", "两个端点需要不同的聊天")
     owner = fingerprint(team, origin)
-    selection = resolve(addresses, name) if resolve else None
+    selection = resolve(addresses, name, replacing) if resolve else None
     with team.store.transaction() as db:
         now = team.clock()
         team._expire(db, now)
@@ -310,6 +359,9 @@ def connect(team, identity, params, *, resolve=None):
             targets, complete = selection or describe(team, db, addresses)
             if complete:
                 return {"status": "linked", "agent_id": targets[0]["agent_id"]}
+            previous = db.execute("SELECT id FROM link_requests WHERE owner=?", (owner,)).fetchone()
+            if previous:
+                seats.cancel_request(db, now, "", previous["id"], "superseded")
             require(
                 db.execute("SELECT count(*) FROM link_requests").fetchone()[0] < 16,
                 "limit",
@@ -322,9 +374,10 @@ def connect(team, identity, params, *, resolve=None):
             )
             deadline = now + team.settings.pair_seconds
             db.execute(
-                "INSERT OR REPLACE INTO link_requests VALUES (?,?,?,?,?)",
+                "INSERT INTO link_requests VALUES (?,?,?,?,?)",
                 (code, now, deadline, owner, payload),
             )
+            seats.requested(db, now, code, targets)
             team.store.changed(db)
             return {
                 "status": "pending",
@@ -347,6 +400,7 @@ def decide(team, db, now, data):
         targets = _request_targets(team, row)
         require("line_name" not in targets[0], "choice", "请在控制台确认指定连线")
         approve(team, db, now, targets, data["auto"])
+    seats.decided(db, now, "", data["proposal"], None, data["approve"])
     db.execute("DELETE FROM link_requests WHERE id=?", (data["proposal"],))
     return {"approved": data["approve"]}
 
@@ -382,7 +436,7 @@ def disconnect(team, identity, params):
             "agent/" + actor["id"],
             rid,
             ["disconnect", target, actor["linked_at"]],
-            lambda: configure(team, db, team.clock(), "unlink_native", target),
+            lambda: configure(team, db, team.clock(), "unlink_native", target, source=actor["id"]),
         )
         team.store.changed(db)
     return result

@@ -1,12 +1,18 @@
-import {$,label,esc,icon,mini,opt,roster,done,renderBar,renderSide,renderFeed,renderDetail,updateSeen} from './views.js';
-import {taskForm,manageTask,publishForm,diagnostics,memberAction,issues,resolveItem,reviewEntry} from './forms.js';
+import {$,label,esc,icon,expectedSeats,mini,opt,roster,done,renderBar,renderSide,renderFeed,renderDetail,updateSeen} from './views.js';
+import {panel,taskForm,manageTask,publishForm,diagnostics,memberAction,issues,resolveItem,reviewEntry} from './forms.js';
 import {authorize,enroll,logout,watchLogout} from './access.js';
 import {renderLines,renderList,approve,lineAction,deliveryDetails,refreshDelivery} from './lines.js';
+
+import {changeSeat,instructions,inbox,seatLog,confirmSuccessor} from './seats.js';
 
 let state=null, selected='', filter='all', quote=null, connection=null, offline=false;
 let timer, writing=null, pending=null;
 const drafts=new Map();
-let context=null;
+let context=null, draftSeats=null;
+$('body').addEventListener('input',()=>{
+  if(!$('body').value) draftSeats=null;
+  else if(!draftSeats) draftSeats=expectedSeats(state);
+});
 let requested=history.state?.line||'auto', requestNo=0;
 let switching=false;
 let policy=null;
@@ -56,11 +62,12 @@ function renderComposer() {
   const next=lineKey(state.line.id)+[selected,t?.version,quote?.id].join('/');
   let to=recipient.value;
   if (context!==next) {
-    if (context && $('body').value) drafts.set(context,{body:$('body').value,to});
+    if (context && $('body').value) drafts.set(context,{body:$('body').value,to,seats:draftSeats});
     else drafts.delete(context);
     context=next;
     const draft=drafts.get(context);
     $('body').value=draft?.body||'';
+    draftSeats=draft?.seats||null;
     to=draft?.to||'';
   }
   if (quote) to=quote.audience==='all'||quote.sender==='leader'?quote.audience:quote.sender;
@@ -95,7 +102,7 @@ function discard(id) {
   policy?.forget(id);
   for(const key of drafts.keys()) if(key.startsWith(lineKey(id))) drafts.delete(key);
   if(context?.startsWith(lineKey(id))) {
-    context=null; $('body').value=''; quote=null;
+    context=null; draftSeats=null; $('body').value=''; quote=null;
   }
 }
 function clearSearch() {
@@ -260,9 +267,11 @@ async function send(action,data) {
     pending=null;
     if (action==='issue_pair'||action==='probe'||action==='issue_entry') toast('指令已生成，仅粘贴到指定窗口。');
     else if(action==='set_approval_mode') toast(data.mode==='manual'?'已开启逐条审批。智能体间的新消息须经你通过。':'新消息自动放行，原有待审消息仍须审批。');
+    else if(result.handoff_reminder) toast('新对话已接入，交接提醒已入队。');
+    else if(result.handoff_pending) toast('消息待组长确认交接，尚未交给新对话。');
     else if(action==='decide_message') toast(data.approve?'已通过，消息已进入投递队列。':'已驳回，消息不会投递。');
     else if (result.delivery_status==='queued') toast('已入队。收件后会在消息下方显示回执。');
-    else toast(({create_line:'已创建连线，可在成员栏接入两端',end_line:'连线已结束，记录已保留',delete_line:'已删除这条连线的历史',rename_line:'已重命名',archive_line:data.archived?'已归档':'已取消归档'})[action]||'已更新');
+    else toast(({release_seat:'已释放席位，对端保持连接',replace_seat:'新对话已接入，请在新对话确认交接',transfer_mail:'交接消息已处理',create_line:'已创建连线，可在成员栏接入两端',end_line:'连线已结束，记录已保留',delete_line:'已删除这条连线的历史',rename_line:'已重命名',archive_line:data.archived?'已归档':'已取消归档'})[action]||'已更新');
     return result;
   } catch(err) {
     if (err.definitive) {pending=null; throw err;}
@@ -372,7 +381,28 @@ async function act(action,id) {
     case 'pair': case 'probe': case 'entry': case 'hold': case 'resume': case 'unbind':
     case 'linkNative': case 'unlinkNative': case 'toggleWake': case 'turnMode':
       return memberAction(state,person,action,send);
-    case 'approveLink': return approve(state,id,send);
+    case 'releaseSeat': return changeSeat(state,id,null,send);
+    case 'replaceSeat': case 'acceptInfo': return instructions(state,id,action==='acceptInfo');
+    case 'seatLog': {
+      if(id===state.line.id) return seatLog(state);
+      // A sidebar menu can belong to a different line. Leave the active draft in place.
+      const menu=$('editor').querySelector('[data-act=seatLog]');
+      const target=await api('state?line_id='+encodeURIComponent(id),undefined,AbortSignal.timeout(8000));
+      if(menu?.isConnected&&$('dialog').open&&target.line.id===id) seatLog(target);
+      break;
+    }
+    case 'seatInbox': return inbox(state,id,send);
+    case 'approveLink':
+      // The candidate's live turn may have ended since the invitation arrived.
+      if(state.link_requests.some(p=>p.id===id&&p.targets.some(t=>t.agent_id==='codex'))) await refresh();
+      return approve(state,id,send,async (line,request,submit)=>{
+      if(state.line.id!==line) await selectLine(line);
+      const current=state.link_requests.find(p=>p.id===request.id);
+      if(!current||state.line.id!==line) throw Error('申请已过期或连线已变化');
+      if(current.replace) changeSeat(state,current.targets[0].agent_id,current,send);
+      else confirmSuccessor(state,id,submit);
+      return false;
+    });
     case 'declineLink':
       await send('decide_link',{proposal:id,approve:false});
       break;
@@ -452,14 +482,27 @@ $('compose').onsubmit=async event=>{
   const body=$('body').value.trim();
   if (!body||readOnly()) return;
   const task=current(), source=context, original=$('body').value;
-  try {
-    if (quote) await send('reply',{body,reply_to:quote.id,version:quote.version});
-    else await send('send',{body,to:$('recipient').value,...(task?{task_id:task.id,version:task.version}:{})});
+  const to=$('recipient').value;
+  const audience=state.members.filter(m=>to==='all'||m.agent_id===to);
+  const expected_seats=expectedSeats(state,to);
+  const changed=audience.filter(m=>draftSeats?.[m.agent_id]!=null && draftSeats[m.agent_id]!==m.generation);
+  const payload=quote?{body,reply_to:quote.id,version:quote.version}:{body,to,...(task?{task_id:task.id,version:task.version}:{})};
+  const action=quote?'reply':'send';
+  const post=async()=>{
+    if(source!==context) throw Error('草稿所属连线或任务已变化，请重新核对');
+    await send(action,{...payload,expected_seats});
     if (drafts.get(source)?.body===original) drafts.delete(source);
     if (source===context && $('body').value===original) {
-      $('body').value=''; quote=null; setFilter('all'); renderComposer(); renderFeed(state,selected,filter,true);
+      $('body').value=''; draftSeats=null; quote=null; setFilter('all'); renderComposer(); renderFeed(state,selected,filter,true);
     }
-  } catch(err) {toast(err.message);}
+  };
+  if(changed.length){
+    const names=changed.map(m=>label(m.agent_id)+(m.binding_id?' · …'+(m.suffix||'已接入'):' · 空席')).join('、');
+    panel('收件对话已变化',`<p>写草稿后已变更的席位为 ${esc(names)}。请确认这段文字仍可发给${esc(label(to))}。</p>
+      <p class="seatPrompt">${esc(body)}</p>`,'确认发送',post);
+    return;
+  }
+  try {await post();} catch(err) {toast(err.message);}
 };
 $('body').onkeydown=e=>{
   if (e.key==='Enter' && (e.ctrlKey||e.metaKey) && !e.isComposing) $('compose').requestSubmit();

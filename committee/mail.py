@@ -66,7 +66,12 @@ def release(db, mid, targets):
         "INSERT INTO delivery(message_id,recipient,position) VALUES(?,?,?)",
         [(mid, r, position) for r in targets],
     )
-    return {"message_id": mid, "delivery_status": "queued" if targets else "leader_visible"}
+    result = {"message_id": mid, "delivery_status": "queued" if targets else "leader_visible"}
+    if db.execute("SELECT 1 FROM seat_mail WHERE message_id=?", (mid,)).fetchone():
+        result.update(
+            handoff_pending=True, next="消息已留待组长确认交接，尚未交给新对话。请勿重复发送。"
+        )
+    return result
 
 
 def decide(db, now, data):
@@ -166,7 +171,7 @@ def claim(db, actor, after, limit, now, only=None):
             (actor["id"], only, actor["generation"], actor["epoch"], linked_at),
         ).fetchone()
     rows = db.execute(
-        """SELECT m.id,d.position FROM delivery d JOIN messages m ON m.id=d.message_id
+        """SELECT m.id,d.position FROM ready_delivery d JOIN messages m ON m.id=d.message_id
         LEFT JOIN tasks t ON t.id=m.task_id
         WHERE d.recipient=? AND (d.state='queued' OR
             (d.state='delivering' AND d.generation=? AND d.epoch=?) OR

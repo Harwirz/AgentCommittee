@@ -8,7 +8,7 @@ import threading
 
 from pydantic import Field
 
-from . import adapters, binding, history, native, rules
+from . import adapters, binding, history, native, rules, seats
 from .authority import OWNER, require_chair
 from .config import Label
 from .contracts import Command, DecideLink, Key
@@ -47,11 +47,13 @@ class Confirm(Change):
 
 
 class Decision(DecideLink):
+    remind: bool = False
     name: Label | None = None
 
 
 ACTIONS = {
     **rules.ACTIONS,
+    **seats.ACTIONS,
     "create_line": Create,
     "rename_line": Rename,
     "set_workspace": SetWorkspace,
@@ -77,6 +79,7 @@ def current(db):
         or count
         or tasks
         or db.execute("SELECT 1 FROM timeline LIMIT 1").fetchone()
+        or db.execute("SELECT 1 FROM seat_terms LIMIT 1").fetchone()
     )
     return {
         "id": slot["id"],
@@ -94,6 +97,7 @@ def current(db):
         "linked": [s[0] for s in db.execute("SELECT agent_id FROM native_links")],
         "empty": not used,
         "detached": bool(slot["detached"]),
+        "vacant": [r[0] for r in db.execute("SELECT member FROM seat_terms WHERE status='vacant'")],
         "workspace": slot["workspace"],
         "prefer_direct": bool(slot["prefer_direct"]),
     }
@@ -207,7 +211,7 @@ class Lines:
         require(isinstance(line_id, str) and line_id in entries, "line", "这条连线不存在或已删除", 404)
         return entries[line_id]
 
-    def state(self, line_id=None):
+    def state(self, line_id=None, *, waiting=None):
         with self.lock:
             entries = self._indexed()
             lines = [entry for _, entry in entries.values() if not entry["empty"]]
@@ -243,7 +247,8 @@ class Lines:
                     }
             # Show pending proposals from the global inbox, not another conversation's data.
             with self.primary.store.transaction(write=False) as db:
-                proposals = native.proposals(self.primary, db, self.clock())
+                proposals = native.proposals(self.primary, db, self.clock(), waiting)
+                view["seat_applications"] = seats.applications(db, line["id"])
             return {**view, "lines": lines, "line": line, "link_requests": proposals}
 
     def document(self, line_id, selection=None):
@@ -274,7 +279,10 @@ class Lines:
             require(not line["empty"], "line", "尚未创建连线")
             with team.store.transaction(write=False) as db:
                 record = history.capture(team, db) if line["ended"] is None else content(db, line_id)
+            with self.primary.store.transaction(write=False) as db:
+                applications = seats.applications(db, line_id)
             return {
+                "seat_applications": applications,
                 "format": "committee.line.v1",
                 "project_id": self.settings.project_id,
                 "line": {k: v for k, v in line.items() if k != "workspace"},
@@ -316,7 +324,7 @@ class Lines:
         owner, line_id = self._find("target_hash", address)
         require(not line_id or owner is team, "duplicate", "原聊天已在另一条连线中，请先解绑原连线")
 
-    def _named(self, name, address, owner):
+    def _named(self, name, address, owner, replacing=False):
         """Snapshot eligible seats, without disclosing names or membership to the applicant."""
         agent, target = address
         candidates = {}
@@ -330,7 +338,10 @@ class Lines:
                 actor = binding.member(db, agent)
                 if owner and actor["target_hash"] != native.fingerprint(team, target):
                     continue
-                if actor["binding_id"] and not owner:
+                if replacing:
+                    if not actor["target_hash"] or owner:
+                        continue
+                elif actor["binding_id"] and not owner:
                     continue
                 candidates[line["id"]] = {
                     "version": line["version"],
@@ -346,17 +357,21 @@ class Lines:
                 "agent_id": agent,
                 "conversation_id": target,
                 "line_name": name,
+                **({"replace": True} if replacing else {}),
                 "line_id": next(iter(candidates)) if owner else None,
                 "candidates": candidates,
             }
         ], False
 
-    def _resolve(self, addresses, line_name=None):
+    def _resolve(self, addresses, line_name=None, replacing=False):
         owners = {self._find("target_hash", target) for _, target in addresses}
         owners.discard((self.primary, None))
         require(len(owners) <= 1, "duplicate", "两段聊天已分属不同的连线")
         if line_name is not None:
-            return self._named(line_name, addresses[0], next(iter(owners))[0] if owners else None)
+            require(not replacing or not owners, "linked", "请用尚未占用席位的新聊天申请接替")
+            return self._named(
+                line_name, addresses[0], next(iter(owners))[0] if owners else None, replacing
+            )
         if not owners:
             return [
                 {"agent_id": name, "conversation_id": target, "line_id": None}
@@ -404,7 +419,18 @@ class Lines:
         with self.lock:
             entries = self._indexed()
             if action in ACTIONS:
-                return self._manage(entries, action, fields, line_id, operator)
+                try:
+                    return self._manage(entries, action, fields, line_id, operator)
+                except Rejected as exc:
+                    if (
+                        operator == OWNER
+                        and action in seats.ACTIONS
+                        and isinstance(line_id, str)
+                        and line_id in entries
+                        and fields.get("project_id") == self.settings.project_id
+                    ):
+                        self._log_failure(entries[line_id], action, fields.get("agent_id"), exc.code)
+                    raise
             team, line = self._lookup(entries, line_id)
             require(line["ended"] is None, "closed", "已解绑的连线仅供查阅")
             if action in {"set_approval_mode", "decide_message", "set_turn_mode"}:
@@ -453,10 +479,21 @@ class Lines:
                 self.library.provision(team, line["id"])
             return result
 
+    def _log_failure(self, entry, action, name, code):
+        team, line = entry
+        if line["ended"] or line["empty"] or not isinstance(name, str):
+            return
+        with team.store.transaction() as db:
+            if db.execute("SELECT id FROM members WHERE id=?", (name,)).fetchone():
+                seats.log(db, self.clock(), name, "failed", reason=action + " / " + code)
+                team.store.changed(db)
+
     def _manage(self, entries, action, fields, line_id, operator):
         rid, data = self.primary._validate(ACTIONS, action, fields)
         now = self.clock()
         require_chair(operator, project=self.settings.project_id, action=action, task=None, now=now)
+        if action == "decide_link" and not data["remind"]:
+            data.pop("remind")  # Keep older approval retries byte-compatible.
         fingerprint = digest(encode([action, line_id, data]))
         for slot in (self.primary,) if self.library else self.teams:
             with slot.store.transaction(write=False) as db:
@@ -514,7 +551,20 @@ class Lines:
                 if data.get("endpoints") is not None:
                     self._pair(team, db, data["endpoints"], data["auto"], now)
             extra = {}
-            if action in rules.ACTIONS:
+            if action in seats.ACTIONS:
+                require(line["ended"] is None and not line["empty"], "closed", "请指定活动连线")
+                member = seats.check(db, data)
+                if action == "transfer_mail":
+                    seats.transfer(db, now, data, member)
+                    if data["forward"]:
+                        extra = {"delivery_status": "queued"}
+                elif action == "release_seat":
+                    seats.release(db, now, data, member, native.tail(team, db, member))
+                else:
+                    extra = self._decide(
+                        team, db, line, data, now, selected=line_id, replacement=member
+                    )
+            elif action in rules.ACTIONS:
                 require(
                     self.library and line["ended"] is None and not line["empty"],
                     "closed",
@@ -523,12 +573,21 @@ class Lines:
                 require(data["version"] == line["version"], "stale", "连线已变，请重新核对。")
                 extra = rules.change(db, self.library.layout.line_dir(line["id"]), action, data, now)
             elif decision:
-                self._decide(team, db, line, data, now, selected=line_id)
+                extra = self._decide(team, db, line, data, now, selected=line_id)
             elif not create:
+                if action == "end_line":
+                    seats.end_applications(db, now, self._directory(db, team), line["id"])
                 self._edit(team, db, line, action, data, now)
             result = {"line_id": line["id"], **extra} if not decline else {}
             if decision:
                 result["approved"] = data["approve"]
+            if action == "delete_line":
+                prefix = self._directory(db, team)
+                db.execute(
+                    f"""DELETE FROM {prefix}seat_applications WHERE proposal IN
+                 (SELECT proposal FROM {prefix}seat_applications WHERE line_id=?)""",
+                    (line["id"],),
+                )
             if self.library:
                 self.library.update(db, action, line["id"])
             receipt_table = "directory.line_receipts" if self.library else "line_receipts"
@@ -551,23 +610,32 @@ class Lines:
         targets, _ = native.describe(team, db, addresses)
         native.approve(team, db, now, targets, auto)
 
-    def _decide(self, team, db, line, data, now, *, selected):
-        # SQLite commits the inbox consumption and both seat changes together,
-        # including when the operator chose a different database.
+    def _directory(self, db, team):
         if team is self.primary:
-            table = "main.link_requests"
-        else:
-            if not self.library:
-                db.execute("ATTACH DATABASE ? AS directory", (str(self.primary.store.path),))
-            table = "directory.link_requests"
+            return "main."
+        if not self.library:
+            db.execute("ATTACH DATABASE ? AS directory", (str(self.primary.store.path),))
+        return "directory."
+
+    def _decide(self, team, db, line, data, now, *, selected, replacement=None):
+        # Consume the proposal, revoke the old authority, and attach its successor atomically.
+        prefix = self._directory(db, team)
+        table = prefix + "link_requests"
         row = db.execute(
             f"SELECT * FROM {table} WHERE id=? AND expires>?", (data["proposal"], now)
         ).fetchone()
         require(row, "proposal", "连线申请已过期或处理过")
-        if data["approve"]:
+        extra = {}
+        approved = replacement is not None or data["approve"]
+        if approved:
             require(line["ended"] is None, "closed", "已解绑的连线不可再次配对")
             require(not line["detached"], "detached", "请先解绑整条连线")
             targets = native._request_targets(self.primary, row)
+            require(
+                bool(targets[0].get("replace")) == (replacement is not None),
+                "choice",
+                "接替申请须由组长单独确认换绑",
+            )
             for target in targets:
                 self._available(team, target["conversation_id"])
             if "line_name" in targets[0]:
@@ -609,8 +677,47 @@ class Lines:
                 targets, _ = native.describe(
                     team, db, [(t["agent_id"], t["conversation_id"]) for t in targets]
                 )
-            native.approve(team, db, now, targets, data["auto"])
+            if replacement is not None:
+                [target] = targets
+                name = replacement["id"]
+                require(
+                    target["agent_id"] == name
+                    and all(target[k] == replacement[k] for k in ("generation", "binding_id", "epoch")),
+                    "stale",
+                    "申请对应的席位已变更",
+                )
+                address = target["conversation_id"]
+                require(self._find("target_hash", address)[1] is None, "duplicate", "接任聊天已被占用")
+                tail = native.tail(team, db, replacement)
+                seats.release(db, now, data, replacement, tail)
+                [entry], _ = native.describe(team, db, [(name, address)])
+                result = native.configure(
+                    team, db, now, "link_native", {**entry, "auto": data["auto"]}, replacing=True
+                )
+                seats.log(
+                    db,
+                    now,
+                    name,
+                    "replace",
+                    old=replacement["generation"],
+                    new=result["generation"],
+                    before=tail,
+                    after=address[-8:],
+                    reason=data["reason"],
+                )
+            else:
+                native.approve(team, db, now, targets, data["auto"])
+            if data.get("remind"):
+                require(
+                    len(targets) == 1
+                    and (replacement is not None or targets[0]["agent_id"] in line["vacant"]),
+                    "handoff",
+                    "请指定接任原对话的席位",
+                )
+                extra = seats.remind(db, now, targets[0]["agent_id"])
+        seats.decided(db, now, prefix, data["proposal"], line["id"], approved)
         db.execute(f"DELETE FROM {table} WHERE id=?", (data["proposal"],))
+        return extra
 
     @staticmethod
     def _edit(team, db, line, action, data, now):

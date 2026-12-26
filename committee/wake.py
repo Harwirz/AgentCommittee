@@ -35,11 +35,12 @@ def reserve_in(db, team, adapter, now, *, eligible=None, receiver=None):
         """SELECT n.*,m.epoch,d.message_id,d.position
         FROM native_links n JOIN members m ON m.id=n.agent_id
             AND m.generation=n.generation AND m.binding_id=n.binding_id
-        JOIN delivery d ON d.recipient=n.agent_id JOIN messages s ON s.id=d.message_id
+        JOIN ready_delivery d ON d.recipient=n.agent_id JOIN messages s ON s.id=d.message_id
         LEFT JOIN tasks t ON t.id=s.task_id
+        LEFT JOIN seat_terms h ON h.member=n.agent_id
         WHERE m.adapter=? AND n.auto=1 AND m.control='team' AND m.busy=0
             AND (SELECT paused FROM project)=0 AND d.state='queued' AND d.position>n.after_position
-            AND (n.last_wake IS NULL OR n.last_wake<=?)
+            AND (COALESCE(n.last_wake,h.prior_wake) IS NULL OR COALESCE(n.last_wake,h.prior_wake)<=?)
             AND (s.expires IS NULL OR s.expires>?)
             AND (s.task_id IS NULL OR (t.version=s.version AND
                 (t.state NOT IN ('cancelled','completed') OR s.kind IN ('cancel','close'))))

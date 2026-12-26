@@ -106,6 +106,8 @@ def _take_number(team, route: Route, message_id: str, *, simulate=False, permit=
         accepted = db.execute(
             """UPDATE delivery SET state='delivering',notified_at=?,generation=?,epoch=?
             WHERE recipient=? AND message_id=? AND state='queued'
+            AND EXISTS (SELECT 1 FROM ready_delivery r WHERE r.message_id=delivery.message_id
+                        AND r.recipient=delivery.recipient)
             AND (? IS NULL OR position=?)
             AND EXISTS (SELECT 1 FROM messages m LEFT JOIN tasks t ON m.task_id=t.id
                WHERE m.id=delivery.message_id AND (m.expires IS NULL OR m.expires>?)

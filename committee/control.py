@@ -48,7 +48,7 @@ def gate(db, actor, action):
 def sync(db, actor):
     name = actor["id"]
     queue = db.execute(
-        "SELECT count(*) FROM delivery WHERE recipient=? AND state='queued'", (name,)
+        "SELECT count(*) FROM ready_delivery WHERE recipient=? AND state='queued'", (name,)
     ).fetchone()[0]
     changes = [
         tasks.decode(row)

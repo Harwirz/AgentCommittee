@@ -287,6 +287,38 @@ time,.day,.num {font-family:var(--caption);font-variant-numeric:tabular-nums}
 .taskActions button {flex:1;font-size:12px;padding:7px 9px}
 dialog {color:var(--ink);background:var(--panel);padding:0;border:1px solid var(--stroke);width:min(480px,94vw);border-radius:16px;box-shadow:0 18px 60px var(--shade);max-height:93dvh}
 dialog::backdrop {background:var(--overlay);backdrop-filter:blur(2px)}
+/* Seat changes and chair-reviewed handoffs share the active console theme. */
+.seatChange,.seatPrompt,.seatImpact,.seatPicker {
+  display:grid;gap:7px;min-width:0;padding:13px 15px;background:var(--surface);
+  border-radius:var(--radius);color:var(--sub);overflow-wrap:anywhere
+}
+.seatChange {background:var(--tint);color:var(--accent)}
+.seatChange div {display:flex;flex-wrap:wrap;gap:12px;align-items:center;font-size:17px}
+.seatChange code {color:var(--sub)}
+.seatImpact b,.seatPicker>summary {color:var(--ink)}
+.seatImpact p,.seatPicker p,.seatHistory p {font-size:13px;line-height:1.65}
+.seatImpact ul {padding-left:18px;margin:0}
+.seatText,.seatPrompt,.seatPicker p {white-space:pre-wrap}
+.seatPicker summary {cursor:pointer}
+.seatPicker[open]>summary {margin-bottom:10px}
+.seatPicker #seatRefCount {color:var(--accent);float:right}
+.seatPicker #seatFind {margin:8px 0}
+#editor .seatRef {padding:8px 0;border-top:1px solid var(--stroke)}
+#editor .seatRef label {display:flex;align-items:center;gap:8px;color:var(--ink);cursor:pointer}
+#editor .seatRef input {width:17px;height:17px;margin:0;accent-color:var(--accent)}
+.seatInstruction summary {color:var(--accent);cursor:pointer}
+.seatPicker[open] .row {margin:8px 0}
+.seatRef details {padding:4px 0 0 25px;font-size:13px}
+.seatRef:has(input:checked) summary {color:var(--accent)}
+.seatHistory section {padding:0 0 18px 16px;position:relative;border-left:1px solid var(--stroke)}
+.seatHistory section:last-child {padding-bottom:0;border-color:transparent}
+.seatHistory section::before {content:"";position:absolute;top:7px;left:-4px;
+  width:7px;height:7px;background:var(--accent);border-radius:50%}
+#editor .seatHistory .titleLine {flex-wrap:wrap;gap:4px;margin-bottom:3px}
+.seatHistory small {color:var(--muted)}
+.seatNotice {display:flex;justify-content:center;padding:10px}
+.seatNotice button {color:var(--accent);background:var(--tint);border:0;white-space:normal}
+
 #editor {padding:20px 24px;max-height:92dvh;overflow:auto}
 #editor .titleLine {margin-bottom:15px}
 #editor>.titleLine {border-bottom:1px solid var(--measure);padding-bottom:10px}
@@ -386,8 +418,6 @@ dialog::backdrop {background:var(--overlay);backdrop-filter:blur(2px)}
 #lineInfo h2::before {content:"02"}
 #taskHeading h2::before {content:"03"}
 #right #lineInfo .sideHeading {margin-bottom:5px;border-bottom:1px solid var(--measure);padding-bottom:8px}
-#right [data-act=endLine] {color:var(--sub);background:transparent;padding:4px 8px;margin-top:3px}
-#right [data-act=endLine]:hover {color:var(--error);border-color:var(--error)}
 #right .lineTitle {display:flex;align-items:center;gap:6px;font-size:16px;font-weight:750;overflow-wrap:anywhere}
 .lineTitle .iconOnly {flex:none}
 #roomState.connected {display:inline-flex;align-items:center;gap:6px;background:var(--ok-bg);color:var(--ok)}

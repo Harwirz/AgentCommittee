@@ -181,7 +181,7 @@ def check(archive, scratch):
                     raise TimeoutError("Isolated service unavailable")
                 assert "findLine" in client.get("/").text
                 assert client.get("/assets/lines.js").is_success
-                for asset in ("onboarding.js", "rules.js", "settings.js"):
+                for asset in ("onboarding.js", "rules.js", "settings.js", "seats.js"):
                     assert client.get("/assets/" + asset).is_success
                 assert client.get("/assets/timeline.js").status_code == 404
                 assert client.get("/api/state").status_code == 401
@@ -210,6 +210,10 @@ def check(archive, scratch):
                 )
                 names = {tool["name"] for tool in listing["result"]["tools"]}
                 assert "check_wake" in names and not {"codex_checkpoint", "set_turn_mode"} & names
+                assert not {"release_seat", "replace_seat", "transfer_mail"} & names
+                schemas = {tool["name"]: tool["inputSchema"] for tool in listing["result"]["tools"]}
+                assert "replace" in schemas["connect"]["properties"]
+                assert {"accept_handoff", "include_handoff"} <= schemas["sync"]["properties"].keys()
                 assert (
                     "get_rules" in names
                     and not {"publish_rules", "save_rules", "restore_rules"} & names
@@ -221,10 +225,10 @@ def check(archive, scratch):
                     }
                 )
 
-                def post(name, **params):
+                def post(action, **params):
                     return (
                         client.post(
-                            "/api/" + name,
+                            "/api/" + action,
                             json={"project_id": "demo", "request_id": uuid4().hex, **params},
                         )
                         .raise_for_status()
@@ -280,6 +284,39 @@ def check(archive, scratch):
                     assert log["messages"] == state["messages"]
                     assert [item["version"] for item in log["rules_history"]] == [1, 2]
                     assert "link_requests" not in log
+                    # Synthetic addresses with automatic notifications disabled throughout.
+                    initial = {m: str(uuid4()) for m in ("codex", "antigravity")}
+                    lid = post("create_line", name="交接演练", endpoints=initial, auto=False)["line_id"]
+                    where = "/api/state?line_id=" + lid
+                    original = client.get(where).raise_for_status().json()
+                    keys = ("agent_id", "generation", "binding_id", "epoch")
+                    post(
+                        "release_seat",
+                        line_id=lid,
+                        version=original["line"]["version"],
+                        **{key: original["members"][0][key] for key in keys},
+                    )
+                    gap = client.get(where).raise_for_status().json()
+                    assert gap["line"]["vacant"] == ["codex"]
+                    assert gap["line"]["linked"] == ["antigravity"]
+                    successor = str(uuid4())
+                    post(
+                        "link_native",
+                        line_id=lid,
+                        conversation_id=successor,
+                        auto=False,
+                        **{key: gap["members"][0][key] for key in keys},
+                    )
+                    current = client.get(where).raise_for_status().json()
+                    assert current["members"][1]["binding_id"] == original["members"][1]["binding_id"]
+                    assert current["members"][0]["native"]["awaiting_handoff"]
+                    assert not current["members"][0]["native"]["auto"]
+                    assert [event["action"] for event in current["seat_events"]][-2:] == [
+                        "release",
+                        "join",
+                    ]
+                    assert not any(t in json.dumps(current) for t in (*initial.values(), successor))
+                    print("Verified isolated seat turnover without dispatch")
                 if cli and not iteration:
                     # No mail is sent after binding. Test only an empty, temporary local profile.
                     target = str(uuid4())

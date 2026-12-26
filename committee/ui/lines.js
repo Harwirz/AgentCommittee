@@ -10,6 +10,7 @@ function status(line) {
   if(line.archived) return '已归档';
   if(line.ended!=null) return '已解绑';
   if(line.detached) return '待解绑';
+  if(line.vacant?.length) return '等待接任';
   if(line.linked.length===2) return '已连接';
   if(line.bound.length===2) return '已配对';
   return line.bound.length?'待接入另一端':'待配对';
@@ -62,10 +63,10 @@ export function renderLines(s){
   $('proposals').hidden=!proposals.length;
   $('proposals').innerHTML=proposals.map(p=>{
     const {note,blocked,choose}=destination(s,p);
-    return `<article class="invitation"><strong>连线申请</strong>
+    return `<article class="invitation"><strong>${p.replace?'接替申请':'连线申请'}</strong>
       <p>${esc(note)}</p>
       ${p.targets.map(t=>`<div class="titleLine"><span>${pretty(t.agent_id)}</span><code>…${esc(t.suffix)}</code></div>`).join('')}
-      <div class="row">${blocked?'':button('approveLink',choose?'选择连线':'确认连线','link',p.id,'primary small')}${button('declineLink','忽略','',p.id,'small')}</div>
+      <div class="row">${blocked?'':button('approveLink',choose?'选择连线':p.replace?'核对接替':'确认连线','link',p.id,'primary small')}${button('declineLink','忽略','',p.id,'small')}</div>
     </article>`;
   }).join('');
   const line=s.line, closed=line.ended!=null;
@@ -90,13 +91,12 @@ export function renderLines(s){
   info.innerHTML=line.empty?'':`<div class="sideHeading"><h2>连线信息</h2>${mini('lineMenu','管理当前连线','more',line.id)}</div>
     <div class="lineTitle">${esc(line.name)}${mini('renameLine','重命名','edit',line.id)}</div>
     <small>${tally(line)}</small>
-      ${s.library&&!closed&&line.bound.length<s.members.length?button('copyJoin','复制接入指令','copy','','small copyJoin'):''}
+    ${s.library&&!closed&&line.bound.length<s.members.length?button('copyJoin','复制接入指令','copy','','small copyJoin'):''}
     ${closed?`<div class="pastMembers">${s.members.map(m=>pretty(m.agent_id)).join('  /  ')}</div>
     <div class="datePair"><span>${line.source==='line'?'创建时间':'首条记录'}</span>${date(line.created)}</div>
     <div class="datePair"><span>${line.source==='line'?'解绑时间':'末条记录'}</span>${date(line.ended)}</div>
     <div class="row wrap">${button('archiveLine',line.archived?'取消归档':'归档','archive',line.id,'small')}
-    ${button('export','导出','download',line.id,'small')}${button('deleteLine','删除','trash',line.id,'small dangerText')}</div>`:
-    `<div class="row wrap">${button('endLine',line.bound.length?'解绑整条连线':'结束连线','',line.id,'small')}</div>`}`;
+    ${button('export','导出','download',line.id,'small')}${button('deleteLine','删除','trash',line.id,'small dangerText')}</div>`:''}`;
 }
 
 function destination(s,p){
@@ -104,12 +104,12 @@ function destination(s,p){
   const available=l=>p.targets.every(t=>!l.bound.includes(t.agent_id));
   if(p.line_name){
     const matching=live.filter(l=>l.name===p.line_name);
-    const options=matching.filter(l=>p.candidates[l.id]===l.version && (p.line_id===l.id||available(l)));
+    const options=matching.filter(l=>p.candidates[l.id]===l.version && (p.replace?l.bound.includes(p.targets[0].agent_id):(p.line_id===l.id||available(l))));
     const title='「'+p.line_name+'」';
     if(!options.length) return {blocked:true,note:title+'没有可用的匹配席位。请核对名称和占用情况后重新申请。'};
     if(matching.length!==1||Object.keys(p.candidates).length!==1)
       return {choose:true,options,note:title+'有同名连线，请手动选择。'};
-    return {id:options[0].id,note:'申请接入'+title+'，请核对聊天尾号。'};
+    return {id:options[0].id,note:(p.replace?'申请接替':'申请接入')+title+'，请核对聊天尾号。'};
   }
   if(p.line_id) {
     const match=live.find(l=>l.id===p.line_id);
@@ -120,12 +120,16 @@ function destination(s,p){
     {id:'new',note:'核对会话尾号后新建连线。'};
 }
 
-export function approve(s,id,send){
+export function approve(s,id,send,review){
   const p=s.link_requests.find(p=>p.id===id);
   if(!p) throw Error('申请已处理或过期');
   const target=destination(s,p);
   if(target.blocked) throw Error(target.note);
-  const connect=line_id=>send('decide_link',{line_id,proposal:id,approve:true});
+  const connect=line_id=>{
+    const submit=(remind=false)=>send('decide_link',{line_id,proposal:id,approve:true,remind});
+    const line=s.lines.find(l=>l.id===line_id);
+    return p.replace||line?.vacant?.includes(p.targets[0].agent_id)?review(line_id,p,submit):submit();
+  };
   if(!target.choose) return connect(target.id);
   const first=p.line_name?'<option value="" selected disabled>选择同名连线</option>':opt('new','＋ 新建连线','new');
   panel('选择连线',`<p>核对原聊天的会话尾号</p>
@@ -141,7 +145,8 @@ function management(line,s){
   return panel('管理连线',`<div><h3 class="wrapName">${esc(line.name)}</h3><small>${status(line)} · ${tally(line)}</small></div>
     <div class="lineMenu">
     ${button('renameLine','重命名','edit',line.id)}
-      ${s.library?button('folder','打开连线目录','folder',line.id):''}
+    ${button('seatLog','成员变更日志','history',line.id)}
+    ${s.library?button('folder','打开连线目录','folder',line.id):''}
     ${button('export','导出这条连线','download',line.id)}
     ${closed?button('archiveLine',line.archived?'取消归档':'归档','archive',line.id)+
       button('deleteLine','删除整条历史','trash',line.id,'dangerText'):
@@ -205,6 +210,7 @@ export function deliveryDetails(s,id){
 }
 
 function deliveryHint(s,d) {
+  if(receiptLabel(s,d)==='待交接') return '旧积压或对前任的回复。组长可在成员栏的「交接」中选择是否交给接任对话。';
   if(s.line.ended!=null||!s.members.some(m=>m.agent_id===d.recipient&&m.adapter==='codex')) return '';
   if(d.state==='delivering'&&d.wake_status==='pushed')
     return '已向原聊天的当前轮推送编号。领取和确认以后续回执为准。';

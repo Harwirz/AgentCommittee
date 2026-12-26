@@ -1,4 +1,4 @@
-import {$,esc,pretty,label,button,mini,roster,opt,done,date,issueList,jobs,bindingState,wakeInfo,pendingWork,workLabel} from './views.js';
+import {$,esc,pretty,label,expectedSeats,button,mini,roster,opt,done,date,issueList,jobs,bindingState,wakeInfo,pendingWork,workLabel} from './views.js';
 
 function input(text,name,value='',size=300) {
   return `<label>${text}<input name="${name}" maxlength="${size}" value="${esc(value)}" required></label>`;
@@ -83,7 +83,7 @@ export function publishForm(s,t,send) {
   const opts=t?.parent_id ? [t.assignee,t.reviewer].map(id=>opt(id,label(id))).join('') : roster(s,'all',true);
   panel('授权发布',select('接收范围','to',opts)+area('仅输入允许公开的内容','body','',5)+
     `<p class="note">只发送这里填写的文字。若要改变验收条件，请使用「修改验收条件」发布新版本。</p>`,
-    '确认发布',data=>send('publish',{...data,...(t?{task_id:t.id,version:t.version}:{})}));
+    '确认发布',data=>send('publish',{...data,expected_seats:expectedSeats(s,data.to),...(t?{task_id:t.id,version:t.version}:{})}));
 }
 
 function memberData(m,s) {
@@ -99,7 +99,7 @@ function memberData(m,s) {
     <span class="badge">${bindingState(m,s.now)}</span></div>
         <p>${m.target_model?'目标模型 '+esc(m.target_model)+' · ':''}实际模型${esc(m.actual_model)}<br>推理强度 ${esc(m.effort)} · ${esc(m.role)}</p>
     <p>${m.native?'原聊天身份 '+(m.native.verified_at?'已核实':'待首次调用核实'):(c.simulation?'模拟收发 ':'本代手动收发 ')+mode(c.verified_receipt||matched)} · 自动通知 ${esc(wake.title)}<br>
-    ${m.native?.turn_mode?
+    ${m.native?.awaiting_handoff?'等待新对话确认交接':m.native?.turn_mode?
       (m.native.turn_connected?'原生来信已接入':'当前没有原生来信连接')+' · '+(m.native.turn_mode==='direct'?'直达优先':'仅排队'):
       '忙时追加 '+(c.steer?'已启用':'未启用')+' · 原生干预和实时可见性请在原窗口核实'}</p>
     ${wake.note?`<p class="warning">${esc(wake.note)}</p>`:''}
@@ -111,11 +111,11 @@ function memberData(m,s) {
     ${checks}
     <div class="row wrap">
     ${m.native?button('unlinkNative','临时断开','',m.agent_id,'dangerText'):c.simulation?'':button('linkNative','连接原聊天','link',m.agent_id,'primary')}
-    ${c.simulation||m.native||m.binding_id?'':button('probe','收发联调','signal',m.agent_id)}
+    ${m.binding_id&&!c.simulation&&m.has_seat?button('replaceSeat','更换对话','link',m.agent_id)+button('releaseSeat','单端解绑','',m.agent_id,'dangerText'):''}
+    ${c.simulation||m.native||m.binding_id||s.line.vacant?.includes(m.agent_id)?'':button('probe','收发联调','signal',m.agent_id)}
     ${m.binding_id && !m.native && !c.simulation && m.control==='team'?button('entry','本轮收件','copy',m.agent_id):''}
-    ${m.native||m.binding_id?'':button('pair','旧版票据配对','link',m.agent_id)}
+    ${m.native||m.binding_id||s.line.vacant?.includes(m.agent_id)?'':button('pair','旧版票据配对','link',m.agent_id)}
     ${button('prompt','复制收件提示','copy',m.agent_id)}
-    ${m.binding_id||m.code_until>s.now?button('endLine','解绑整条连线','',s.line.id,'dangerText'):''}
     </div></article>`;
 }
 
@@ -153,17 +153,17 @@ export async function memberAction(s,m,action,send) {
       ${select('自动通知', 'mode',choices.map(([value,name])=>opt(value,name,current)).join(''))}
       <p><b>直达优先</b> 把编号推给当前轮。来信可唤醒原生休眠，工作中会在下次模型处理时看到，不打断正在执行的工具。没有活动连接时回到原队列。</p>
       <p><b>仅排队</b> 等当前轮结束再处理。切换不会重发已通知的消息。</p>
-      <p class="note">${m.native.turn_connected?'原聊天本轮已接入。':'本轮未接入，当前走队列。可在「设置 → Codex 直达」核对项目。已准备的项目可直接新开聊天，已有聊天保留绑定。'}</p>`,
+      <p class="note">${m.native.awaiting_handoff?'交接确认前只会投递组长选择的交接提醒。':m.native.turn_connected?'原聊天本轮已接入。':'本轮未接入，当前走队列。可在「设置 → Codex 直达」核对项目。已准备的项目可直接新开聊天，已有聊天保留绑定。'}</p>`,
       '保存方式',d=>d.mode===current?undefined:send('set_turn_mode',{...route,mode:d.mode,expected_mode:current}));
   }
   if(action==='linkNative') return panel('连接 '+label(id)+' 原聊天',
     `<p>加入「${esc(s.line.name)}」。只使用你选定的原聊天 ID。连线后，该聊天可读取分配给自己的团队消息并回复，组长能看到双方发送的内容。</p>
     <label>${pretty(id)} 会话 ID<input name="conversation_id" autocomplete="off" spellcheck="false" required maxlength="36" pattern="[a-fA-F0-9]{8}(-[a-fA-F0-9]{4}){3}-[a-fA-F0-9]{12}" placeholder="xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx"></label>
     <label class="labConsent"><input type="checkbox" name="auto" checked><span>新消息到达时自动通知原聊天。${m.adapter==='antigravity'?'需要 Antigravity 通知组件。':s.line.prefer_direct===false?'本线仅排队。':'优先推送给当前轮，未接入时排队。'}</span></label>
-    <p class="note">${m.binding_id?'请核实这是已配对的原聊天。连线后旧票立即失效。换聊天请先解绑。':'无法取得 ID 时，在原聊天用插件发起连线，再回到本页确认。'}</p>`,
+    <p class="note">${m.binding_id?'请核实这是已配对的原聊天。连线后旧票立即失效。换聊天请选择「更换对话」。':'无法取得 ID 时，在原聊天用插件发起连线，再回到本页确认。'}</p>`,
     '确认连线',d=>send('link_native',{...route,conversation_id:d.conversation_id,auto:d.auto==='on'}));
   if(action==='unlinkNative') return confirmBox('断开 '+label(id)+' 连线',
-    '停止该聊天的免票收发与通知，保留团队记录和接管状态。重新连接另一段聊天前须先解绑。','断开',
+    '停止该聊天的免票收发与通知，保留团队记录和接管状态。原席位保留。换聊天可选「更换对话」或「单端解绑」。','断开',
     ()=>send('unlink_native',route),true);
   if(action==='toggleWake') return confirmBox(m.native.auto?'暂停自动通知':'开启自动通知',
     m.native.auto?'仍然可以在原聊天主动收件。收发都要暂停时请用接管。':'连线后积压的待收消息也会通知此原聊天。请确认需要继续。',
@@ -226,6 +226,7 @@ export function issues(s) {
   const list=issueList(s);
   const elements=[
     ...(list.approvals.length?[button('showApprovals',list.approvals.length+' 条消息待审批','inbox','','linkRow')]:[]),
+    ...list.transfers.map(t=>button('seatInbox',label(t.recipient)+' · '+t.message_id+' · 待交接','inbox',t.recipient,'linkRow')),
     ...list.held.map(m=>button('resume',label(m.agent_id)+' 申请恢复','play',m.agent_id,'linkRow')),
     ...list.tasks.map(t=>button('task',t.title+' · '+(t.reason||'待复核'),'list',t.id,'linkRow')),
     ...list.jobs.map(j=>button('job',j.id+' · '+jobs[j.state],'alert',j.id,'linkRow')),

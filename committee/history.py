@@ -5,7 +5,7 @@ from bisect import bisect_right
 from collections import defaultdict
 from datetime import datetime
 
-from . import binding, rules
+from . import binding, native, rules, seats
 from .errors import require
 from .store import encode
 
@@ -38,6 +38,7 @@ def capture(team, db):
         "members": [{k: m[k] for k in ("agent_id", "adapter", "role")} for m in view["members"]],
         **{k: view[k] for k in COLLECTIONS},
         "rules_history": rules.versions(db),
+        **{k: view[k] for k in ("seat_events", "seat_terms", "seat_mail")},
     }
 
 
@@ -133,6 +134,9 @@ def _reset(db, now):
     db.execute("""UPDATE project SET paused=0,queue_head=0,revision=revision+1,
                   approval_mode='auto',approval_revision=0""")
     for table in (
+        "seat_mail",
+        "seat_terms",
+        "seat_events",
         "rule_reads",
         "rule_versions",
         "native_wakes",
@@ -175,7 +179,10 @@ def finish(team, db, slot, now):
         "task",
         "请先完成或取消这条连线里的任务",
     )
-    for row in db.execute("SELECT id FROM members").fetchall():
+    for row in db.execute("SELECT * FROM members").fetchall():
+        if row["binding_id"]:
+            tail = native.tail(team, db, row)
+            seats.log(db, now, row["id"], "end", old=row["generation"], before=tail)
         binding.revoke(db, row["id"])
     db.execute("""UPDATE delivery SET state='invalid',note='连线已结束，未再派发'
                   WHERE state='queued'""")

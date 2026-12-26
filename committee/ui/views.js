@@ -9,7 +9,10 @@ export const date = ts => ts ? new Date(ts*1000).toLocaleString('zh-CN',{hour12:
 const time = ts => new Date(ts*1000).toLocaleTimeString('zh-CN',{hour:'2-digit',minute:'2-digit',hour12:false});
 export const status = {pending:'待接受',running:'执行中',blocked:'阻塞',review:'待复核',completed:'已完成',cancelled:'已取消'};
 export const receipts = {queued:'已入队',delivering:'投递中',claimed:'已领取',acked:'已确认',uncertain:'待核实',invalid:'已失效'};
+const heldForChair=(s,d)=>s.seat_mail?.some(x=>x.message_id===d.message_id&&x.recipient===d.recipient);
 export function receiptLabel(s,d){
+  if(heldForChair(s,d)) return '待交接';
+  if(d.state==='queued' && s.seat_terms?.some(t=>t.member===d.recipient&&t.status==='waiting'&&t.reminder!==d.message_id)) return '待接任者确认';
   if(s.line.ended!=null&&d.state==='queued') return '未送达';
   if(d.state==='delivering'&&d.wake_status==='pushed') return '已推送当前轮';
   if(d.state==='delivering'&&d.wake_status==='in_turn') return '已通知当前轮';
@@ -46,6 +49,7 @@ export const roster = (s,selected,all=false) => (all ? opt('all','全组广播',
   s.members.map(m=>opt(m.agent_id,label(m.agent_id),selected)).join('');
 const released=m=>!m.approval||m.approval==='approved';
 export const issueList = s => ({
+  transfers:s.seat_mail||[],
   approvals:s.messages.filter(m=>m.approval==='pending'),
   tasks:s.tasks.filter(t=>t.state==='blocked' || t.state==='review'),
   held:s.members.filter(m=>m.resume_requested),
@@ -68,6 +72,7 @@ function relative(now,ts) {
 export function wakeInfo(m) {
   const n=m?.native;
   if (!n?.auto) return {title:'未开启',note:''};
+  if (n.awaiting_handoff) return {title:'等待交接确认',note:''};
   if (n.turn_active) return {title:'本轮已接入直达',ready:true};
   switch(n.route) {
     case 'local': return {title:'本机已定位原聊天',ready:true};
@@ -108,7 +113,8 @@ export function renderBar(s) {
 function turnButton(n,id) {
   if (!n?.auto || !n.turn_mode) return '';
   const mode=n.turn_mode==='direct'?'直达优先':'仅排队';
-  const phase=n.turn_mode==='queue'?'':n.turn_active?' · 本轮已接入':' · 当前走队列';
+  const phase=n.turn_mode==='queue'?'':n.awaiting_handoff?
+    (n.turn_connected?' · 本轮已接入，待交接':' · 待交接'):n.turn_active?' · 本轮已接入':' · 当前走队列';
   return button('turnMode',`收件方式 · ${mode}${phase}`,'',id,'linkRow offerLink');
 }
 function noticeState(status) {
@@ -117,10 +123,31 @@ function noticeState(status) {
   if(status==='sent') return '提示已进入 Codex 队列。等当前轮结束后自动查收，通常无需点「引导」。';
   return '正在投递，等原聊天确认收件。';
 }
+// An initial pairing has no predecessor. A deliberately vacated seat still does.
+export const expectedSeats = (s,to='all') => Object.fromEntries(s.members
+  .filter(m=>(to==='all'||m.agent_id===to) && (m.binding_id||s.seat_terms?.some(t=>t.member===m.agent_id)))
+  .map(m=>[m.agent_id,m.generation]));
+
+export function termName(s,id,generation){
+  if(generation==null) return '';
+  const numbers=new Set();
+  for(const e of s.seat_events||[]) if(e.member===id &&
+    ['connect','reconnect','disconnect','join','release','replace','end'].includes(e.action)) {
+    if(e.previous_generation!=null) numbers.add(e.previous_generation);
+    if(e.generation!=null) numbers.add(e.generation);
+  }
+  const ordered=[...numbers].sort((x,y)=>x-y);
+  const n=ordered.indexOf(generation);
+  return n<0||ordered.length<2?'':'委员'+(n+1);
+}
+
 function memberCard(m,s) {
   const id=m.agent_id, held=m.control!=='team', canRead=!!m.native?.verified_at || m.binding_id&&m.ticket_until>s.now;
   const inflight=m.adapter==='codex'&&s.deliveries.find(d=>d.recipient===id&&['delivering','uncertain'].includes(d.state));
   const wake=wakeInfo(m);
+  const term=s.seat_terms?.find(t=>t.member===id);
+  const reminder=term?.reminder && s.deliveries.find(d=>d.message_id===term.reminder&&d.recipient===id);
+  const heldMail=(s.seat_mail||[]).filter(x=>x.recipient===id).length;
   const warn=m.native && (m.counts.uncertain || wake.note);
   const direct=m.native, canLink=m.capabilities.native_link;
   const pending=!held && !m.capabilities.simulation && !m.counts.queued ? pendingWork(s,id) : [];
@@ -128,22 +155,28 @@ function memberCard(m,s) {
   const dispatch={active:'待推送当前轮',manual:'等待原会话领取',next_turn:'忙碌中，等待下一轮领取',paused:'全组已暂停派发',expired:'等待原会话领取新票',unbound:'等待接入'};
   return `<article class="member ${held?'locked':''}">
     <div class="row">${avatar(id)}
-      <div class="grow"><h3>${pretty(id)} ${m.busy?'<em>忙碌</em>':''}</h3>
+      <div class="grow"><h3>${pretty(id)} ${termName(s,id,m.generation)} ${m.busy?'<em>忙碌</em>':''}</h3>
 
       </div>
       <span class="count" title="待收件数">${icon('inbox')} ${m.counts.queued||0}</span>
     </div>
     <div class="availability">
       <span class="light ${held||warn?'amber':canRead?'':'gray'}"></span>
-      <span>${held?'已接管':bindingState(m,s.now)}</span><small data-seen="${m.last_seen||''}" title="${date(m.last_seen)}">${relative(s.now,m.last_seen)}</small>
+      <span>${held?'已接管':term?.status==='waiting'?'已接入 · 待确认交接':term?.status==='vacant'?'空席 · 等待接任':bindingState(m,s.now)}</span><small data-seen="${m.last_seen||''}" title="${date(m.last_seen)}">${relative(s.now,m.last_seen)}</small>
     </div>
     ${held?`<p class="warning">已停止新派发，原有工作需另行核实。${m.resume_requested?'已申请恢复。':''}</p>`:''}
     ${!held&&wake.note?`<p class="warning">${esc(wake.note)}</p>`:''}
     ${!held&&direct&&m.counts.uncertain?`<p class="warning">${inflight?.wake_status==='awaiting_read'?'提示已排队较久，后续通知暂停。请检查原聊天状态，勿重复发送。':'上次投递待核实，后续通知暂停。不会自动重发。'}</p>`:''}
     ${!held&&direct&&m.counts.delivering?`<p class="note">${noticeState(inflight?.wake_status)}</p>`:''}
     ${m.entry_pending?`<p class="note">${m.review_entry?'已生成复核指令，等待原聊天提交结论':'已生成指令，原聊天尚未同步'}。${time(m.ticket_until)} 前有效。若正在处理，请勿重复生成。</p>`:
-       !held && !warn && !wake.checking && m.counts.queued && dispatch[timing]?`<p class="note">${dispatch[timing]}</p>`:''}
-    ${pending.length ? button('task',`${pending.length} 项待办 · ${status[pending[0].state]}`,'list',pending[0].id,'linkRow workPending'):''}
+       !held && !warn && !wake.checking && term?.status!=='waiting' && m.counts.queued && dispatch[timing]?`<p class="note">${dispatch[timing]}</p>`:''}
+    ${pending.length && (!term||term.status==='active') ? button('task',`${pending.length} 项待办 · ${status[pending[0].state]}`,'list',pending[0].id,'linkRow workPending'):''}
+    ${term?.status==='waiting'&&reminder&&['queued','acked','claimed'].includes(reminder.state)?
+      `<p class="note">交接提醒 · ${receiptLabel(s,reminder)}，等待新对话确认</p>`:''}
+    ${term?.status==='waiting'?button('acceptInfo',reminder?'仍未确认？查看手动指令':'查看交接确认指令','copy',id,'linkRow workPending'):''}
+    ${!held&&m.has_seat&&term?.status!=='waiting'?button('replaceSeat','更换对话','link',id,'linkRow'):''}
+    ${term?.status==='vacant'?button('copyJoin','复制接入指令','copy',id,'linkRow workPending'):''}
+    ${term?button('seatInbox',heldMail?'交接 · '+heldMail+' 条待处理':'查看交接摘要','inbox',id,'linkRow'):''}
     <div class="memberButtons">
       ${button(held?'resume':'hold',held?'恢复':'接管',held?'play':'pause',id,'small')}
       ${held?'':direct?button('toggleWake',direct.auto?'暂停唤醒':'开启唤醒',direct.auto?'pause':'play',id,'small'):
@@ -186,7 +219,7 @@ export function renderSide(s,selected) {
     (s.lab_available && !s.line.empty && !closed && !s.line.linked.length && (!s.tasks.length || s.members.some(m=>m.capabilities.simulation))?button('sample','用均值函数示例开始','plus','','linkRow'):'');
 }
 
-const types={task:'任务',revision:'新版本',response:'任务回应',result:'提交成果',review:'复核',
+const types={handoff:'交接提醒',task:'任务',revision:'新版本',response:'任务回应',result:'提交成果',review:'复核',
   cancel:'取消',close:'关闭',finding:'发现',decision:'已授权',disagreement:'分歧'};
 function approvalStatus(s,m){
   if(!m.approval) return '';
@@ -202,18 +235,18 @@ function approvalStatus(s,m){
 function message(s,m,records,all,task,selected) {
   const quote=all.get(m.reply_to);
   const closed=s.line.ended!=null;
-  const canReply=!closed && released(m) && (!task || (!done(task)&&task.version===m.version)) && (!m.expires||m.expires>s.now);
+  const canReply=!closed && m.kind!=='handoff' && released(m) && (!task || (!done(task)&&task.version===m.version)) && (!m.expires||m.expires>s.now);
   const audience=`<span class="audience">${icon('arrow')} ${pretty(m.audience)}</span>`;
   const states=records.map(d=>`<span class="receipt ${d.state}" title="${esc(d.note||date(d.acked_at||d.claimed_at||m.sent_at))}">
     ${d.state==='acked'?icon('check2'):d.state==='claimed'?icon('check'):icon('clock')}
     ${records.length>1?pretty(d.recipient)+' ':''}${receiptLabel(s,d)}</span>`).join('');
   return `<article class="message ${m.kind}${m.approval==='pending'?' awaitingApproval':''}" data-message="${m.id}" tabindex="-1">${avatar(m.sender)}
-    <div class="grow"><div class="msgHead"><b>${pretty(m.sender)}</b>${audience}
+    <div class="grow"><div class="msgHead"><b>${pretty(m.sender)}</b>${termName(s,m.sender,m.sender_generation)}${audience}
       ${types[m.kind]?`<em>${types[m.kind]}</em>`:''}${m.version?`<small>v${m.version}</small>`:''}
       <time title="${date(m.sent_at)} · ${m.id}${m.rules_version?` · 发送时准则 v${m.rules_version}`:''}">${time(m.sent_at)}</time></div>
       ${task&&!selected?button('task',task.title,'list',task.id,'contextTask'):''}
       ${quote?`<button type="button" class="quoted" data-act="jump" data-id="${quote.id}" title="跳到原消息">${icon('reply')} <span>${pretty(quote.sender)} · ${esc(quote.body)}</span></button>`:''}
-      <p>${esc(m.body)}</p>
+      ${m.kind==='handoff'?`<details class="seatInstruction"><summary>请新对话确认交接</summary><p>${esc(m.body)}</p></details>`:`<p>${esc(m.body)}</p>`}
       <div class="receipts">${approvalStatus(s,m)}
         ${states?`<button class="details" data-act="delivery" data-id="${m.id}" title="查看投递详情">${states}</button>`:m.approval?'':'<small>组长可见</small>'}
         ${canReply?button('reply','回复','reply',m.id,'replyBtn'):''}</div>
@@ -255,7 +288,9 @@ export function renderFeed(s,selected,filter,scroll=false,focus='') {
   const finished=new Set(s.tasks.filter(done).map(t=>t.id));
   const queued=new Set(s.messages.filter(m=>(!selected||family.has(m.task_id))&&!finished.has(m.task_id)).map(m=>m.id));
   const cutoff=new Map(s.members.map(m=>[m.agent_id,m.native?.after_position??0]));
-  const recipients=new Set(s.deliveries.filter(d=>d.state==='queued'&&queued.has(d.message_id)&&d.position>cutoff.get(d.recipient)).map(d=>d.recipient));
+  const pendingSeats=new Set((s.seat_terms||[]).filter(t=>t.status!=='active').map(t=>t.member));
+  const recipients=new Set(s.deliveries.filter(d=>d.state==='queued'&&queued.has(d.message_id)
+    &&d.position>cutoff.get(d.recipient)&&!pendingSeats.has(d.recipient)&&!heldForChair(s,d)).map(d=>d.recipient));
   const manual=s.line.ended!=null?[]:s.members.filter(m=>recipients.has(m.agent_id) && !m.capabilities.simulation &&
     !wakeInfo(m).ready && !wakeInfo(m).checking && !m.counts.uncertain &&
     !m.entry_pending && !m.busy && m.control==='team');
@@ -294,14 +329,20 @@ export function renderFeed(s,selected,filter,scroll=false,focus='') {
     delivery.get(d.message_id).push(d);
   }
   let day='';
-  const items=list.slice(from).map(m=>{
+  const switches=(filter==='all'&&!selected&&!query?s.seat_events||[]:[])
+      .filter(e=>['release','replace','join','accept'].includes(e.action));
+  const change={release:'单端解绑，等待接任',replace:'已更换对话',join:'新对话已接入',accept:'已确认交接'};
+  const milestones=(low,high)=>switches.filter(e=>e.after_seq>=low&&e.after_seq<high).map(e=>
+    `<div class="seatNotice">${button('seatLog',time(e.at)+'  ·  '+label(e.member)+' '+change[e.action],'history','','small')}</div>`).join('');
+  const items=list.slice(from).map((m,i)=>{
     const now=new Date(m.sent_at*1000).toLocaleDateString('zh-CN',{year:'numeric',month:'long',day:'numeric'});
     const heading=day!==now?`<div class="day">${now}</div>`:'';
     day=now;
-    return heading+message(s,m,delivery.get(m.id)||[],all,tasks.get(m.task_id),selected);
+    const after=milestones(m.seq,list[from+i+1]?.seq??Infinity);
+    return heading+(!i&&!from?milestones(0,m.seq):'')+message(s,m,delivery.get(m.id)||[],all,tasks.get(m.task_id),selected)+after;
   });
   const html=(from?button('more','查看更早的消息（'+from+'）','history','','older small'):'')+items.join('');
-  if(!list.length) feed.innerHTML=empty(s,filter,query);
+  if(!list.length) feed.innerHTML=milestones(0,Infinity)+empty(s,filter,query);
   else feed.innerHTML=html;
   if(reviewing){
     const note=document.createElement('p');

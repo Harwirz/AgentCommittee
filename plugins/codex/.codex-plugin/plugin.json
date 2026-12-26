@@ -1,6 +1,6 @@
 {
   "name": "agent-committee",
-  "version": "0.5.3",
+  "version": "0.5.4",
   "description": "在 Codex 和 Antigravity 的原聊天间直接协作。",
   "skills": "./skills/",
   "mcpServers": "./.mcp.json",

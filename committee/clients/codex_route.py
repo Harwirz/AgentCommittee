@@ -107,11 +107,12 @@ def refresh(team, program, previous):
     """Look up once per link and on new incoming mail, outside the store lock."""
     with team.store.transaction(write=False) as db:
         rows = db.execute("""SELECT n.*, m.epoch, COALESCE(
-              (SELECT max(d.position) FROM delivery d WHERE d.recipient=n.agent_id
+              (SELECT max(d.position) FROM ready_delivery d WHERE d.recipient=n.agent_id
                AND d.position>n.after_position AND d.state='queued'), n.after_position) AS position
             FROM native_links n JOIN members m ON m.id=n.agent_id AND m.binding_id=n.binding_id
               AND m.generation=n.generation
             WHERE n.auto=1 AND m.adapter='codex' AND m.control='team'
+              AND NOT EXISTS (SELECT 1 FROM seat_terms h WHERE h.member=m.id AND h.status!='active' AND h.reminder IS NULL)
               AND (SELECT paused FROM project)=0""").fetchall()
     checks = {}
     for row in rows:

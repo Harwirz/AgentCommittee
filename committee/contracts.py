@@ -41,6 +41,9 @@ class AgentCommand(Command):
 class Connect(Command):
     """把当前聊天接到指定连线时只填 line_name，无需会话 ID。组长核对尾号并确认后生效。"""
 
+    replace: bool = Field(
+        default=False, description="仅在用户要求接替指定连线的现有席位时为 true，须组长确认。"
+    )
     line_name: Label | None = Field(
         default=None, description="用户指明的现有连线名称，按原文精确匹配。仅申请当前聊天的席位。"
     )
@@ -97,7 +100,10 @@ class Ack(MemberCall):
 
 
 class Sync(MemberCall):
-    """恢复后核对积压和当前任务版本，再领取消息并重新接受任务。"""
+    """恢复后核对任务与积压。若有 handoff，先阅读再用新的请求号和 accept_handoff=交接 id 确认。"""
+
+    accept_handoff: Key | None = None
+    include_handoff: bool = Field(default=False, description="仅回看本任获准的交接摘要与引用。")
 
 
 class GetRules(MemberCall):
@@ -177,7 +183,15 @@ class ResolveDelivery(AgentCommand):
     choice: Literal["discard", "requeue"]
 
 
-class Publish(Post):
+class ChairPost(Post):
+    expected_seats: dict[Name, int] | None = None
+
+
+class ChairReply(ReplyBody):
+    expected_seats: dict[Name, int] | None = None
+
+
+class Publish(ChairPost):
     kind: Literal["decision"] = "decision"
 
 
@@ -204,8 +218,8 @@ ADMIN = {
     "issue_entry": Entry,
     "probe": AgentCommand,
     "unbind": AgentCommand,
-    "send": Post,
-    "reply": ReplyBody,
+    "send": ChairPost,
+    "reply": ChairReply,
     "hold": Hold,
     "resume": Resume,
     "pause": Pause,

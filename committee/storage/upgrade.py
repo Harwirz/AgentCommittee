@@ -17,7 +17,7 @@ from .layout import GUARD, Layout, atomic, checked, new_key, protect, reveal
 from .library import Library, derive, initialize, insert
 
 FILES = ("codex-direct.json", "client-setup.dpapi", "console.json", "client.cmd")
-SHARED = {"browser_keys", "link_requests", "line_receipts", "line_history"}
+SHARED = {"seat_applications", "browser_keys", "link_requests", "line_receipts", "line_history"}
 ACCOUNT = "leader.key"
 
 
@@ -120,10 +120,14 @@ def verify_backup(folder):
 
 
 def _copy_rows(db, index, table):
-    rows = db.execute(f"SELECT * FROM {table}").fetchall()
+    columns = (
+        "at,line_id,proposal,member,suffix,replacing,action" if table == "seat_applications" else "*"
+    )
+    rows = db.execute(f"SELECT {columns} FROM {table} ORDER BY rowid").fetchall()
     if rows:
         fields = ",".join("?" for _ in rows[0])
-        index.executemany(f"INSERT INTO {table} VALUES ({fields})", rows)
+        names = ",".join(rows[0].keys())
+        index.executemany(f"INSERT INTO {table} ({names}) VALUES ({fields})", rows)
         for row in rows:
             require(
                 index.execute(
@@ -175,7 +179,7 @@ def _split(layout, backup, settings, master, checkpoint):
             history.migrate(team)
             with team.store.transaction() as db:
                 original = tables(db, SHARED)
-                for table in ("browser_keys", "link_requests", "line_receipts"):
+                for table in ("browser_keys", "seat_applications", "link_requests", "line_receipts"):
                     _copy_rows(db, index, table)
                 for item in db.execute("SELECT * FROM line_history").fetchall():
                     _history(layout, item, settings, master, index)
