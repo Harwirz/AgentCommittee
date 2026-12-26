@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "agent-committee"
-version = "1.2.2"
+version = "1.3.0"
 description = "Local, explicit team collaboration for user-selected native sessions"
 requires-python = ">=3.10"
 license = "LicenseRef-MITNC-1.0"

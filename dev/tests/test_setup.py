@@ -106,7 +106,8 @@ def test_plugin_hook_invocation_in_chinese_directory(registration, account):
     setup.restore(root, data, config)
 
 
-def test_real_plugin_manager_in_isolated_profile(registration, tmp_path, monkeypatch):
+@pytest.mark.parametrize("previous", ["0.3.1", "0.5.2"])
+def test_real_plugin_manager_in_isolated_profile(registration, tmp_path, monkeypatch, previous):
     from committee.clients import board_setup, desktop
     from committee.clients.plugin_catalog import PLUGIN, PLUGIN_VERSION, Catalog
     from committee.console.management import plugin_status
@@ -141,14 +142,15 @@ def test_real_plugin_manager_in_isolated_profile(registration, tmp_path, monkeyp
     hooks = root / "plugins/codex/hooks/hooks.json"
     current = manifest.read_bytes()
     assert not hooks.exists()
-    manifest.write_text(json.dumps({**json.loads(current), "version": "0.3.1"}), encoding="utf8")
-    hooks.parent.mkdir(exist_ok=True)
-    hooks.write_text('{"hooks": {}}', encoding="utf8")
+    manifest.write_text(json.dumps({**json.loads(current), "version": previous}), encoding="utf8")
+    if previous == "0.3.1":
+        hooks.parent.mkdir(exist_ok=True)
+        hooks.write_text('{"hooks": {}}', encoding="utf8")
     catalog.run("marketplace", "add", str(catalog.root))
     catalog.run("add", PLUGIN, read=True)
-    assert catalog.installed()["version"] == "0.3.1"
+    assert catalog.installed()["version"] == previous
     manifest.write_bytes(current)
-    hooks.unlink()
+    hooks.unlink(missing_ok=True)
     catalog.upgrade()
     assert catalog.installed()["version"] == PLUGIN_VERSION
     cache = home / "plugins/cache/committee-local/agent-committee" / PLUGIN_VERSION
