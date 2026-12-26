@@ -333,7 +333,7 @@ export function renderFeed(s,selected,filter,scroll=false,focus='') {
       .filter(e=>['release','replace','join','accept'].includes(e.action));
   const change={release:'单端解绑，等待接任',replace:'已更换对话',join:'新对话已接入',accept:'已确认交接'};
   const milestones=(low,high)=>switches.filter(e=>e.after_seq>=low&&e.after_seq<high).map(e=>
-    `<div class="seatNotice">${button('seatLog',time(e.at)+'  ·  '+label(e.member)+' '+change[e.action],'history','','small')}</div>`).join('');
+    `<div class="seatNotice">${time(e.at)} · ${pretty(e.member)} ${change[e.action]}</div>`).join('');
   const items=list.slice(from).map((m,i)=>{
     const now=new Date(m.sent_at*1000).toLocaleDateString('zh-CN',{year:'numeric',month:'long',day:'numeric'});
     const heading=day!==now?`<div class="day">${now}</div>`:'';

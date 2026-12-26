@@ -110,7 +110,7 @@ def test_chair_confirms_successor_and_reviews_late_answer(console):
     dialog.locator("#editor [type=submit]").click()
     dialog.wait_for(state="hidden")
     assert receive(channel, c, answer)["reply_to"] == before
-    assert not page.locator("#lineInfo [data-act=seatLog], #lineInfo [data-act=endLine]").count()
+    assert not page.locator("[data-act=seatLog], [data-act=endLine]").count()
     page.click("#lineInfo [data-act=lineMenu]")
     assert dialog.get_by_role("button", name="解绑整条连线").count() == 1
     dialog.get_by_role("button", name="成员变更日志").click()

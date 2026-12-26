@@ -316,8 +316,7 @@ dialog::backdrop {background:var(--overlay);backdrop-filter:blur(2px)}
   width:7px;height:7px;background:var(--accent);border-radius:50%}
 #editor .seatHistory .titleLine {flex-wrap:wrap;gap:4px;margin-bottom:3px}
 .seatHistory small {color:var(--muted)}
-.seatNotice {display:flex;justify-content:center;padding:10px}
-.seatNotice button {color:var(--accent);background:var(--tint);border:0;white-space:normal}
+.seatNotice {text-align:center;padding:6px;color:var(--sub);font-size:12px}
 
 #editor {padding:20px 24px;max-height:92dvh;overflow:auto}
 #editor .titleLine {margin-bottom:15px}
